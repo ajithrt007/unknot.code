@@ -1,0 +1,33 @@
+{
+  "appId": "dev.codegraph.app",
+  "productName": "CodeGraph",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/renderer/**/*",
+    "dist-electron/**/*",
+    "package.json"
+  ],
+  "extraResources": [
+    {
+      "from": "resources/roslyn-bridge",
+      "to": "roslyn-bridge",
+      "filter": ["**/*"]
+    }
+  ],
+  "asarUnpack": [
+    "node_modules/better-sqlite3/**/*"
+  ],
+  "mac": {
+    "category": "public.app-category.developer-tools",
+    "target": ["dmg", "zip"]
+  },
+  "win": {
+    "target": ["nsis", "portable"]
+  },
+  "linux": {
+    "category": "Development",
+    "target": ["AppImage", "deb"]
+  }
+}

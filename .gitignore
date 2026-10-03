@@ -1,0 +1,28 @@
+node_modules/
+dist/
+dist-electron/
+release/
+*.tsbuildinfo
+/apps/desktop/vite.config.js
+/apps/desktop/vite.config.d.ts
+*.log
+.DS_Store
+
+# Local SQLite databases (userData copy lives outside the repo; these are
+# test/dev leftovers)
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Staged self-contained RoslynBridge bundle (regenerated per build)
+/apps/desktop/resources/roslyn-bridge/
+
+# Published helper bundles (regenerated via scripts/build-roslyn-bridge.sh)
+/packages/roslyn-bridge/bin/
+/packages/roslyn-bridge/obj/
+/examples/OrderSystem/bin/
+/examples/OrderSystem/obj/

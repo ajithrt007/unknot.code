@@ -1,0 +1,56 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build-electron",
+      "type": "shell",
+      "command": "bun run build:electron",
+      "options": {
+        "cwd": "${workspaceFolder}/apps/desktop"
+      },
+      "presentation": {
+        "reveal": "silent"
+      },
+      "problemMatcher": "$tsc"
+    },
+    {
+      "label": "vite-dev",
+      "type": "shell",
+      "command": "bun run dev",
+      "options": {
+        "cwd": "${workspaceFolder}/apps/desktop"
+      },
+      "isBackground": true,
+      "presentation": {
+        "reveal": "never",
+        "group": "debug"
+      },
+      "problemMatcher": {
+        "pattern": {
+          "regexp": ".",
+          "file": 0,
+          "message": 0
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "VITE",
+          "endsPattern": "Local:\\s+http"
+        }
+      }
+    },
+    {
+      "label": "ensure-native",
+      "type": "shell",
+      "command": "bash ${workspaceFolder}/scripts/ensure-native-binding.sh ${workspaceFolder}/apps/desktop",
+      "presentation": {
+        "reveal": "silent"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "debug-setup",
+      "dependsOn": ["ensure-native", "build-electron", "vite-dev"],
+      "dependsOrder": "sequence"
+    }
+  ]
+}

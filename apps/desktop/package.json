@@ -1,0 +1,42 @@
+{
+  "name": "code-graph-desktop",
+  "private": true,
+  "version": "3.2.0",
+  "type": "module",
+  "description": "CodeGraph desktop app — React + React Flow frontend, Electron shell, Roslyn analyzer subprocess",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "build:electron": "tsc -p tsconfig.electron.json && echo '{\"type\":\"commonjs\"}' > dist-electron/package.json && node -e \"require('node:fs').cpSync('electron/db/migrations','dist-electron/db/migrations',{recursive:true})\"",
+    "db:generate": "drizzle-kit generate",
+    "db:check": "drizzle-kit check",
+    "preview": "vite preview",
+    "electron:dev": "bun run build:electron && electron . --dev",
+    "electron:build": "bun run build && bun run build:electron && electron-builder",
+    "dist": "bun run electron:build",
+    "start": "electron ."
+  },
+  "dependencies": {
+    "@monaco-editor/react": "^4.7.0",
+    "better-sqlite3": "12.11.1",
+    "chokidar": "^4.0.3",
+    "drizzle-orm": "^0.45.3",
+    "monaco-editor": "^0.48.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "reactflow": "^11.11.4"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "@electron/rebuild": "^3.7.2",
+    "drizzle-kit": "^0.31.11",
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.5.3",
+    "vite": "^5.3.4"
+  }
+}
