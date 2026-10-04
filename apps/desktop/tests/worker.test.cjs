@@ -58,8 +58,32 @@ test("OrderSystem streams nine nodes/seven edges; one process handles repeated r
   const initial = indexed(await client.index(root));
   assert.equal(initial.nodes.length, 9); assert.equal(initial.edges.length, 7);
   assert.equal(new Set(initial.nodes.map(node => node.id)).size, 9);
+  assert.ok(initial.nodes.every(node => typeof node.name === "string" && node.arguments.startsWith("(") && node.arguments.endsWith(")")));
+  assert.deepEqual(initial.nodes.filter(node => node.name === "FindById").map(node => node.arguments).sort(), ["(int)", "(int, bool)"]);
+  assert.equal(initial.nodes.find(node => node.name === "Main").arguments, "()");
   const second = indexed(await client.index(root, false, [path.join(root, "Program.cs")]));
   assert.equal(second.nodes.length, 9); assert.equal(second.edges.length, 7);
+});
+test("method metadata separates names from complex parameters and top-level entry points", { timeout: 90000 }, async t => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-method-metadata-"));
+  t.after(() => fs.rm(temp, { recursive: true, force: true }));
+  await fs.writeFile(path.join(temp, "NuGet.Config"), '<configuration><packageSources><clear /></packageSources></configuration>');
+  await fs.writeFile(path.join(temp, "Test.csproj"), '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><Nullable>enable</Nullable></PropertyGroup></Project>');
+  await fs.writeFile(path.join(temp, "Program.cs"), `using System.Collections.Generic;
+_ = Service.Get(new List<(int, string)>(), null);
+static class Service {
+    public static string? Get(List<(int number, string text)> values, string? label) => label;
+    public static int Get(int value) => value;
+}`);
+  const client = await worker(t);
+  const { nodes } = indexed(await client.index(temp));
+  assert.equal(nodes.length, 3);
+  const methods = nodes.filter(node => node.name === "Get");
+  assert.deepEqual(methods.map(node => node.arguments).sort(), ["(List<(int number, string text)>, string?)", "(int)"]);
+  assert.equal(new Set(methods.map(node => node.id)).size, 2);
+  const entry = nodes.find(node => node.kind === "entry_point");
+  assert.equal(entry.name, "Main");
+  assert.equal(entry.arguments, "(string[])");
 });
 test("solution-wide references, first TFM, duplicate signatures, incremental dependent scopes", { timeout: 90000 }, async t => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-multi-"));

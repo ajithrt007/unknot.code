@@ -78,8 +78,12 @@ export class GraphService {
     this.watchers.delete(projectId);
     this.progress.delete(projectId);
     for (const key of this.sourceSnapshots.keys()) if (key.startsWith(projectId + "\0")) this.sourceSnapshots.delete(key);
-    await watcher?.close();
-    await this.scheduler.close(projectId);
+    try {
+      await watcher?.close();
+      await this.scheduler.close(projectId);
+    } finally {
+      await this.database.graph("clearFocusCache", projectId);
+    }
   }
   async deleteProject(projectId: string): Promise<void> {
     await this.closeProject(projectId);

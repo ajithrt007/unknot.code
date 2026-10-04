@@ -6,9 +6,11 @@ internal sealed class MethodNodeDto
     public string id { get; set; } = string.Empty;
     // Method or entry-point name without its containing type or parameters.
     public string name { get; set; } = string.Empty;
+    // Parameter types enclosed in parentheses, without the method or type name.
+    public string arguments { get; set; } = "()";
     // Method signature including its namespace, containing type, and parameter types.
     public string fully_qualified_name { get; set; } = string.Empty;
-    // Short method signature shown in the graph and search results.
+    // Short method signature including the declaring type, used in search results.
     public string display_name { get; set; } = string.Empty;
     // Name of the declaring type, including its namespace.
     public string containing_type { get; set; } = string.Empty;

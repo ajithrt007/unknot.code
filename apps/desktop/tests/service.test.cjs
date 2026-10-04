@@ -20,6 +20,12 @@ test("SQLite thread, cached reopening, background/inactive watching, safe source
     await fs.rm(temp, { recursive: true, force: true });
   });
   await service.init(path.join(temp, "data"), []);
+  const clearCalls = [];
+  const databaseGraph = service.database.graph.bind(service.database);
+  service.database.graph = (method, ...args) => {
+    if (method === "clearFocusCache") clearCalls.push(args[0]);
+    return databaseGraph(method, ...args);
+  };
   const statuses = []; service.onIndexStatus = status => statuses.push(status);
   const loaded = await service.openProject(root, () => undefined);
   assert.equal(loaded.status, "ready");
@@ -44,10 +50,13 @@ test("SQLite thread, cached reopening, background/inactive watching, safe source
   await until(() => statuses.some(status => status.revision && status.revision !== oldRevision));
   assert.ok((await service.searchMethods(id, "changed footer")).length > 0);
   await service.closeProject(id);
+  assert.deepEqual(clearCalls, [id]);
+  await assert.rejects(async () => service.focus(id, method.id), /Project is closed/);
   assert.equal((await service.listProjects()).length, 1);
   const reopened = await service.loadProject(id, () => undefined);
   assert.equal(reopened.status, "queued");
   assert.equal(reopened.revision, statuses.filter(status => status.revision).at(-1).revision);
+  assert.ok((await service.focus(id, method.id)).methods[method.id]);
   const cachedRevision = reopened.revision;
   await until(() => statuses.some(status => status.revision && status.revision !== cachedRevision));
   const currentSource = await service.methodSource(id, method.id);
@@ -57,6 +66,7 @@ test("SQLite thread, cached reopening, background/inactive watching, safe source
   await service.methodSource(id, method.id);
   await assert.rejects(service.saveMethodSource(id, method.id, source.code, currentSource.version), /Source changed/);
   await service.deleteProject(id);
+  assert.deepEqual(clearCalls, [id, id]);
   assert.equal((await service.listProjects()).length, 0);
   await service.dispose(); disposed = true;
 });

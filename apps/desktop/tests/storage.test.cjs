@@ -10,7 +10,7 @@ function fixture(t) {
   const store = new GraphStore(registry.sqlite);
   const batch = (revision, scope, ids, edges = []) => {
     store.ingest({ version: 1, type: "node_batch", project_id: project, request_id: revision, scope_key: scope,
-      items: ids.map(id => ({ id, kind: "method", language: "csharp", name: id, display_name: `C.${id}()`, fully_qualified_name: `C.${id}()`, containing_type: "C", file_path: "/test/C.cs", source_text: `void ${id}() {\n  Example();\n}`,
+      items: ids.map(id => ({ id, kind: "method", language: "csharp", name: id, arguments: "()", display_name: `C.${id}()`, fully_qualified_name: `C.${id}()`, containing_type: "C", file_path: "/test/C.cs", source_text: `void ${id}() {\n  Example();\n}`,
         location: { file_path: "/test/C.cs", start_line: 10, start_column: 1, end_line: 12, end_column: 2 } })) });
     store.ingest({ version: 1, type: "edge_batch", project_id: project, request_id: revision, scope_key: scope,
       items: edges.map(([source, target]) => ({ source, target, kind: "calls" })) });

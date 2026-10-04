@@ -27,6 +27,7 @@ export const nodes = sqliteTable("nodes", {
   kind: text("kind").notNull(),
   language: text("language").notNull(),
   name: text("name").notNull(),
+  arguments: text("arguments").notNull().default("()"),
   displayName: text("display_name").notNull(),
   containingType: text("containing_type").notNull(),
   filePath: text("file_path").notNull(),

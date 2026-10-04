@@ -4,6 +4,7 @@
 import { memo } from "react";
 import { Handle, Position, type NodeProps } from "reactflow";
 import type { MethodNodeData } from "../graph/adapter";
+import { methodLabel } from "../domain/method";
 
 const ROLE_CLASS: Record<MethodNodeData["role"], string> = {
   default: "method-node",
@@ -21,7 +22,7 @@ function MethodNodeView({ data }: NodeProps<MethodNodeData>) {
         className="method-node__handle"
       />
       <div className="method-node__type" style={{ borderLeft: `3px solid ${data.classColor}`, paddingLeft: 6 }}>{data.method.containing_type}</div>
-      <div className="method-node__name">{data.method.display_name}</div>
+      <div className="method-node__name">{methodLabel(data.method)}</div>
       <Handle
         type="source"
         position={Position.Right}

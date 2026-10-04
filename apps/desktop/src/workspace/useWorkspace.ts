@@ -2,11 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { backend } from "../api/client";
 import type { LoadedGraph, MethodSource, ProjectSummary } from "../domain/method";
 import { EditorDrafts } from "./editorDrafts";
+import { updateBreadcrumbs, type BreadcrumbEntry, type NavigationIntent } from "./breadcrumbs";
 
 export interface ProjectTab {
   id: string; title: string; loaded: LoadedGraph; selectedId: string | null;
   source: MethodSource | null; loading: boolean; error: string | null;
   draft: string | null;
+  breadcrumbs: BreadcrumbEntry[];
+  focusRequest: { id: string; nonce: number } | null;
 }
 export interface OpenLogLine { time: string; text: string }
 const key = (id: string) => `codegraph:lastSelected:${id}`;
@@ -31,6 +34,7 @@ export function useWorkspace() {
   const sourceVersions = useRef(new Map<string, string>());
   const saves = useRef(new Map<string, Promise<void>>());
   const selections = useRef(new Map<string, string | null>());
+  const navigations = useRef(new Map<string, { id: string | null; intent: NavigationIntent }>());
   const appendLog = useCallback((text: string) => setOpenLog(lines => [...lines.slice(-199), { time: new Date().toLocaleTimeString(), text }]), []);
   const reloadProjects = useCallback(() => backend.listProjects().then(setProjects).catch(() => undefined), []);
   useEffect(() => { void reloadProjects(); }, [reloadProjects]);
@@ -40,18 +44,24 @@ export function useWorkspace() {
     appendLog(progress.detail); setOpenProgress(progress);
   }), [appendLog]);
 
-  const select = useCallback(async (projectId: string, id: string | null, refresh = false) => {
+  const select = useCallback(async (projectId: string, id: string | null, intent: NavigationIntent = { kind: "lookup" }): Promise<boolean> => {
     const existing = tabsRef.current.find(tab => tab.id === projectId);
+    if (intent.kind === "breadcrumb" && existing?.breadcrumbs[intent.index]?.id !== id) return false;
+    const refresh = intent.kind === "refresh";
     const changingMethod = existing && existing.selectedId !== id;
     if (changingMethod && drafts.current.get(projectId, existing.selectedId) !== undefined) {
-      if (!window.confirm("Discard unsaved method changes?")) return;
+      if (!window.confirm("Discard unsaved method changes?")) return false;
       drafts.current.clear(projectId);
     }
     const keepDraft = drafts.current.get(projectId, id) !== undefined;
     const generation = (generations.current.get(projectId) ?? 0) + 1;
     generations.current.set(projectId, generation);
     selections.current.set(projectId, id);
-    remember(projectId, id);
+    if (!refresh) navigations.current.set(projectId, { id, intent });
+    // If indexing overtakes a user navigation, its refresh completes the same
+    // intent rather than losing the pending breadcrumb update.
+    const pending = navigations.current.get(projectId);
+    const navigation = pending?.id === id ? pending.intent : intent;
     setTabs(current => current.map(tab => tab.id === projectId ? {
       ...tab, selectedId: id,
       source: refresh || !changingMethod ? tab.source : null,
@@ -63,29 +73,56 @@ export function useWorkspace() {
         id ? backend.getFocusGraph(projectId, id) : backend.getRoots(projectId).then(result => result.graph),
         id && !keepDraft ? backend.getMethodSource(projectId, id).catch(error => { sourceError = message(error); return null; }) : Promise.resolve(null),
       ]);
-      if (generations.current.get(projectId) !== generation) return;
+      if (generations.current.get(projectId) !== generation) return false;
+      if (id && !graph.methods[id]) throw new Error(`Focused method missing from graph: ${id}`);
       const preserveDraft = drafts.current.get(projectId, id) !== undefined;
       if (source && !preserveDraft && id) sourceVersions.current.set(projectId + "\0" + id, source.version);
       setTabs(current => current.map(tab => tab.id === projectId ? {
         ...tab, loaded: { ...tab.loaded, graph },
         source: keepDraft || preserveDraft || (refresh && sourceError) ? tab.source : source,
         error: sourceError,
+        breadcrumbs: updateBreadcrumbs(tab.breadcrumbs, graph, id, navigation),
+        focusRequest: id ? (navigation.kind === "refresh" ? tab.focusRequest : { id, nonce: generation }) : null,
       } : tab));
+      navigations.current.delete(projectId);
+      remember(projectId, id);
+      return true;
     } catch (error) {
-      if (generations.current.get(projectId) !== generation) return;
+      if (generations.current.get(projectId) !== generation) return false;
       if (id) {
         if (drafts.current.get(projectId, id) !== undefined) {
           setTabs(current => current.map(tab => tab.id === projectId ? {
             ...tab, error: "This method changed during indexing. Your unsaved code is preserved; copy it before selecting another method.",
           } : tab));
-          return;
+          navigations.current.delete(projectId);
+          return false;
         }
         // A signature edit or deletion invalidates the previous symbol id.
-        remember(projectId, null);
         const roots = await backend.getRoots(projectId).catch(() => null);
-        if (generations.current.get(projectId) !== generation || !roots) return;
-        setTabs(current => current.map(tab => tab.id === projectId ? { ...tab, loaded: roots, selectedId: null, source: null, error: message(error) } : tab));
+        if (generations.current.get(projectId) !== generation) return false;
+        if (roots) {
+          remember(projectId, null);
+          selections.current.set(projectId, null);
+          setTabs(current => current.map(tab => tab.id === projectId ? {
+            ...tab, loaded: roots, selectedId: null, source: null, draft: null,
+            breadcrumbs: [], focusRequest: null, error: message(error),
+          } : tab));
+        } else {
+          selections.current.set(projectId, existing?.breadcrumbs[existing.breadcrumbs.length - 1]?.id ?? null);
+          setTabs(current => current.map(tab => tab.id === projectId ? {
+            ...tab, selectedId: tab.breadcrumbs[tab.breadcrumbs.length - 1]?.id ?? null,
+            source: existing?.source ?? null, draft: null, error: message(error),
+          } : tab));
+        }
+      } else {
+        selections.current.set(projectId, existing?.breadcrumbs[existing.breadcrumbs.length - 1]?.id ?? null);
+        setTabs(current => current.map(tab => tab.id === projectId ? {
+          ...tab, selectedId: tab.breadcrumbs[tab.breadcrumbs.length - 1]?.id ?? null,
+          source: existing?.source ?? null, draft: null, error: message(error),
+        } : tab));
       }
+      navigations.current.delete(projectId);
+      return false;
     }
   }, []);
 
@@ -98,20 +135,22 @@ export function useWorkspace() {
     const existing = tabsRef.current.find(tab => tab.id === status.project_id);
     if (!existing) return;
     const selectedId = selections.current.has(status.project_id) ? selections.current.get(status.project_id)! : existing.selectedId;
-    void select(status.project_id, selectedId, true);
+    void select(status.project_id, selectedId, { kind: "refresh" });
   }), [select]);
 
   const addLoaded = useCallback((loaded: LoadedGraph) => {
+    const alreadyOpen = tabsRef.current.some(tab => tab.id === loaded.project_id);
     setTabs(current => {
       const existing = current.find(tab => tab.id === loaded.project_id);
       if (existing) return current;
       const title = loaded.source_path.split(/[\\/]/).pop()?.replace(/\.(sln|csproj)$/i, "") || "Project";
       return [...current, { id: loaded.project_id, title, loaded, selectedId: null, source: null,
-        loading: ["queued", "indexing"].includes(loaded.status), error: loaded.error, draft: null }];
+        loading: ["queued", "indexing"].includes(loaded.status), error: loaded.error, draft: null,
+        breadcrumbs: [], focusRequest: null }];
     });
     setActiveTab(loaded.project_id);
     const id = stored(loaded.project_id);
-    if (id) void select(loaded.project_id, id);
+    if (id && !alreadyOpen) void select(loaded.project_id, id);
   }, [select]);
   const open = useCallback(async (target: string, recent: boolean) => {
     setOpenLog([]); setOpenProgress(null); setOpenFailed(false); setOpening(true);
@@ -125,6 +164,7 @@ export function useWorkspace() {
   const removeTab = useCallback((id: string) => {
     drafts.current.clear(id);
     selections.current.delete(id);
+    navigations.current.delete(id);
     for (const key of sourceVersions.current.keys()) if (key.startsWith(id + "\0")) sourceVersions.current.delete(key);
     generations.current.set(id, (generations.current.get(id) ?? 0) + 1);
     setTabs(current => current.filter(tab => tab.id !== id));
@@ -149,7 +189,7 @@ export function useWorkspace() {
     if (drafts.current.get(projectId, methodId) !== undefined && !window.confirm("Reload source and discard unsaved changes?")) return false;
     drafts.current.clear(projectId);
     setTabs(current => current.map(tab => tab.id === projectId ? { ...tab, draft: null } : tab));
-    void select(projectId, methodId);
+    void select(projectId, methodId, { kind: "refresh" });
     return true;
   }, [select]);
   const saveSource = useCallback(async (projectId: string, methodId: string, code: string) => {

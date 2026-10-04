@@ -10,7 +10,9 @@ internal sealed class IndexedNode
     public string language { get; set; } = "csharp";
     // Method or entry-point name without its containing type or parameters.
     public string name { get; set; } = "";
-    // Short method signature shown in the graph and search results.
+    // Parameter types enclosed in parentheses, without the method or type name.
+    public string arguments { get; set; } = "()";
+    // Short method signature including the declaring type, used in search results.
     public string display_name { get; set; } = "";
     // Method signature including its namespace, containing type, and parameter types.
     public string fully_qualified_name { get; set; } = "";

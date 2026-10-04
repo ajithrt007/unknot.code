@@ -4,6 +4,8 @@ import { ClassExplorer } from "./ClassExplorer";
 import { MethodEditor } from "./MethodEditor";
 import { SearchPalette } from "./SearchPalette";
 import { PanelDivider } from "./PanelDivider";
+import { TraversalBreadcrumbs } from "./TraversalBreadcrumbs";
+import type { NavigationIntent } from "../workspace/breadcrumbs";
 import type { ProjectTab } from "../workspace/useWorkspace";
 import { dividerWidth, fitPanelWidths, panelResizeBounds, type Panel, type PanelLayout } from "../workspace/panelLayout";
 
@@ -26,7 +28,7 @@ export function ProjectWorkspace({
   layout: PanelLayout;
   onTogglePanel: (panel: Panel) => void;
   onResizePanel: (panel: Panel, width: number) => void;
-  onSelect: (id: string | null) => void;
+  onSelect: (id: string | null, intent: NavigationIntent) => Promise<boolean>;
   onSave: (methodId: string, code: string) => Promise<void>;
   onDraft: (methodId: string, code: string) => void;
   onReloadSource: (methodId: string) => boolean;
@@ -73,10 +75,8 @@ export function ProjectWorkspace({
       onCancel={() => setDragLayout(null)}
     />;
   };
-  const [focusRequest, setFocusRequest] = useState<{
-    id: string;
-    nonce: number;
-  } | null>(null);
+  // Graph focus follows the last completed selection, not a pending request.
+  const focusedId = tab.breadcrumbs[tab.breadcrumbs.length - 1]?.id ?? null;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -103,14 +103,8 @@ export function ProjectWorkspace({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // Every selection — explorer, graph node, or search — both selects the
-  // method (editor + highlight) and focuses its graph node. The nonce
-  // re-triggers focus even when re-selecting the already-selected node.
   const handleSelect = useCallback(
-    (methodId: string | null) => {
-      onSelect(methodId);
-      if (methodId) setFocusRequest({ id: methodId, nonce: Date.now() });
-    },
+    (methodId: string | null) => { void onSelect(methodId, { kind: "lookup" }); },
     [onSelect],
   );
 
@@ -144,9 +138,9 @@ export function ProjectWorkspace({
         <GraphView
           projectId={tab.loaded.project_id}
           graph={tab.loaded.graph}
-          selectedId={tab.selectedId}
-          onSelect={handleSelect}
-          focusRequest={focusRequest}
+          selectedId={focusedId}
+          onSelect={id => { void onSelect(id, { kind: "traverse" }); }}
+          focusRequest={tab.focusRequest}
         />
         {tab.loading && (
           <div className="refresh-indicator">Refreshing graph…</div>
@@ -173,7 +167,8 @@ export function ProjectWorkspace({
           aria-pressed={layout.explorerOpen}
           onClick={() => onTogglePanel("explorer")}
         >‹›</button>
-        <span>{tab.title}</span>
+        <TraversalBreadcrumbs trail={tab.breadcrumbs}
+          onPick={(id, index) => { void onSelect(id, { kind: "breadcrumb", index }); }} />
         <button
           title={`Search methods (${searchShortcutLabel})`}
           onClick={() => setSearchOpen(true)}

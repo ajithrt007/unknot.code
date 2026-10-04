@@ -674,13 +674,52 @@ button {
     font-size: 11px;
 }
 
-.bottom-bar>span {
-    margin-right: auto;
+.traversal-breadcrumbs {
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+}
+
+.traversal-breadcrumbs::-webkit-scrollbar {
+    display: none;
+}
+
+.traversal-breadcrumbs ol {
+    display: flex;
+    align-items: center;
+    width: max-content;
+    margin: 0;
+    padding: 0 4px;
+    list-style: none;
+}
+
+.traversal-breadcrumbs li {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.traversal-breadcrumbs__separator {
+    opacity: .65;
+}
+
+.traversal-breadcrumbs__empty {
     padding-left: 10px;
     opacity: .85;
 }
 
+.traversal-breadcrumbs button {
+    white-space: nowrap;
+}
+
+.traversal-breadcrumbs button[aria-current] {
+    font-weight: 600;
+}
+
 .bottom-bar button {
+    flex-shrink: 0;
     border: 0;
     color: inherit;
     background: transparent;

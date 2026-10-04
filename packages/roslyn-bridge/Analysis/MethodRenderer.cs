@@ -20,6 +20,7 @@ internal static class MethodRenderer
         {
             id = id,
             name = symbol.Name,
+            arguments = BuildArguments(symbol),
             // CSharpErrorMessageFormat renders the fully-qualified signature
             // (namespace + containing type + name + qualified parameter
             // types). `FullyQualifiedFormat` skips the containing type for
@@ -37,9 +38,11 @@ internal static class MethodRenderer
     private static string BuildDisplayName(IMethodSymbol symbol)
     {
         var type = symbol.ContainingType?.Name ?? "?";
-        var parens = "(" + string.Join(", ", symbol.Parameters.Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))) + ")";
-        return $"{type}.{symbol.Name}{parens}";
+        return $"{type}.{symbol.Name}{BuildArguments(symbol)}";
     }
+
+    private static string BuildArguments(IMethodSymbol symbol) => "(" + string.Join(", ",
+        symbol.Parameters.Select(p => p.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))) + ")";
 
     private static SourceLocationDto ToLocation(Location? loc)
     {

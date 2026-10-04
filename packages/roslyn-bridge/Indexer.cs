@@ -120,7 +120,7 @@ internal static class Indexer
                     var dto = MethodRenderer.ToMethodDto(symbol, nodeId, tree.FilePath, Location.Create(tree, member.Span));
                     fileNodes.Add(new IndexedNode
                     {
-                        id = nodeId, name = dto.name, display_name = dto.display_name,
+                        id = nodeId, name = dto.name, arguments = dto.arguments, display_name = dto.display_name,
                         fully_qualified_name = dto.fully_qualified_name, containing_type = dto.containing_type,
                         file_path = dto.file_path, location = dto.location, source_text = member.ToString(),
                     });
@@ -130,7 +130,7 @@ internal static class Indexer
                     var dto = MethodRenderer.ToMethodDto(entry, EntryPointId(scopes[id]), tree.FilePath, Location.Create(tree, span));
                     fileNodes.Add(new IndexedNode
                     {
-                        id = dto.id, kind = "entry_point", name = "Main", display_name = "Program.Main (top-level)",
+                        id = dto.id, kind = "entry_point", name = "Main", arguments = dto.arguments, display_name = "Program.Main (top-level)",
                         fully_qualified_name = entry.ContainingType.ToDisplayString() + ".Main (top-level)",
                         containing_type = entry.ContainingType.ToDisplayString(), file_path = dto.file_path,
                         location = dto.location, source_text = (await tree.GetTextAsync(token)).ToString(span),

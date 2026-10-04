@@ -15,9 +15,19 @@ function load(relative, requireModule) {
 }
 const domain = load("domain/method.ts");
 const layout = load("graph/layout.ts");
-const { toReactFlowEdges, applySelection } = load("graph/adapter.ts", name => {
+const { toReactFlowEdges, applySelection, estimateNodeSize } = load("graph/adapter.ts", name => {
   if (name === "./layout") return layout;
   assert.equal(name, "../domain/method"); return domain;
+});
+
+test("graph labels use stored name and arguments; size estimates also include the type heading", () => {
+  const method = { id: "qualified-id", name: "GetOrder", arguments: "(int, string)",
+    display_name: "Unrelated.DisplayName()", containing_type: "VeryLongNamespace.Type", file_path: "/test/OtherName.cs" };
+  assert.equal(domain.methodLabel(method), "GetOrder(int, string)");
+  assert.deepEqual(estimateNodeSize(method), estimateNodeSize({ ...method, display_name: "Different", file_path: "/x.cs" }));
+  assert.ok(estimateNodeSize({ ...method, containing_type: "AnEvenLongerNamespace.WithAReallyLongClassName" }).width > estimateNodeSize(method).width);
+  assert.ok(estimateNodeSize({ ...method, arguments: "(AReallyLongParameterType, AnotherLongParameterType)" }).width > estimateNodeSize(method).width);
+  assert.equal(domain.methodLabel({ ...method, arguments: "()" }), "GetOrder()");
 });
 const graph = {
   methods: Object.fromEntries(["A", "B", "C"].map(id => [id, { id }])),

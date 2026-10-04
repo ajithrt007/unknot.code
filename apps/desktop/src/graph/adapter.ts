@@ -5,7 +5,7 @@
 // helpers exported here so the boundary stays clean.
 
 import type { CSSProperties } from "react";
-import { graphOps } from "../domain/method";
+import { graphOps, methodLabel } from "../domain/method";
 import type { Edge, Node } from "reactflow";
 import type { MethodGraph, MethodNode } from "../domain/method";
 import { computeLayeredLayout, relationshipId, type GraphLayout, type NodeSize } from "./layout";
@@ -152,25 +152,21 @@ function topologicalSort(depGraph: {
  * Pre-measurement size estimate derived from the node's own text content.
  * Used on first paint before React Flow reports measured card sizes, and
  * as a fallback for nodes that were never measured. Width grows with the
- * longest rendered line (type + display name), so short, medium, and very
+ * longest rendered line (type or method name and arguments), so short, medium, and very
  * long method names each reserve proportional space — no fixed width is
  * ever assumed.
  */
 export function estimateNodeSize(method: MethodNode): NodeSize {
-  const lines = [
-    method.containing_type ?? "",
-    method.display_name || method.name || method.id,
-  ];
-  const longest = lines.reduce((max, line) => Math.max(max, line.length), 0);
+  const longest = Math.max((method.containing_type ?? "").length, methodLabel(method).length);
   // ~7.5px per glyph at the card's 12px font plus horizontal padding.
   // Floor matches the CSS `min-width: 160px`; ceiling keeps pathological
   // names from pushing columns off-screen (the card itself wraps).
   const textWidth = longest * 7.5;
-  const width = Math.min(560, Math.max(160, Math.ceil(textWidth) + 24));
+  const width = Math.min(560, Math.max(160, Math.ceil(textWidth) + 33));
   // Wrapped text rows for very long names add vertical space as well.
   const wrappedRows = Math.max(
     1,
-    Math.ceil(textWidth / Math.max(width - 24, 1)),
+    Math.ceil(textWidth / Math.max(width - 33, 1)),
   );
   const height = 44 + wrappedRows * 16;
   return { width, height };

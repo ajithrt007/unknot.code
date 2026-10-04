@@ -118,7 +118,7 @@ export function MethodEditor({
               });
             }}
             options={{
-              readOnly: false,
+              readOnly: true,
               minimap: { enabled: false },
               lineNumbers: (value) =>
                 String(Number(value) + source.start_line - 1),
@@ -131,7 +131,7 @@ export function MethodEditor({
           />
         ) : (
           <div className="editor-empty">
-            Select a method in the graph or explorer to inspect and edit its code.
+            Select a method in the graph or explorer to inspect its code.
           </div>
         )}
       </div>

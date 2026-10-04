@@ -12,6 +12,8 @@ export interface SourceLocation {
 export interface MethodNode {
   id: string;
   name: string;
+  /** Parameter types enclosed in parentheses, for example "(int, string)". */
+  arguments: string;
   fully_qualified_name: string;
   display_name: string;
   containing_type: string;

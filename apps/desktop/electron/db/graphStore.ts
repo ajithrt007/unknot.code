@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import type { MethodGraph, MethodNode, SearchMatch } from "../types";
 import type { IndexEvent, IndexedNode } from "../workerProtocol";
+import { FocusGraphCache } from "./focusGraphCache";
 
 type Scopes = Record<string, string>;
 interface ProjectIndex { active_scopes: string; index_status: string; last_error: string | null }
@@ -12,7 +13,12 @@ const active = `WITH active AS (SELECT s.key scope_key, s.value revision
   e AS (SELECT e.* FROM edges e JOIN active a USING(scope_key, revision) WHERE e.project_id = @project)`;
 
 export class GraphStore {
-  constructor(private sqlite: Database.Database) {}
+  private focusCache: FocusGraphCache;
+  constructor(private sqlite: Database.Database, focusCacheCapacity = 50) {
+    this.focusCache = new FocusGraphCache(focusCacheCapacity);
+  }
+
+  clearFocusCache(project?: string): void { this.focusCache.clear(project); }
 
   cleanup(): void {
     this.sqlite.transaction(() => {
@@ -20,6 +26,7 @@ export class GraphStore {
         (SELECT 1 FROM projects p, json_each(p.active_scopes) a WHERE p.id = ${table}.project_id AND a.key = ${table}.scope_key AND a.value = ${table}.revision)`);
       this.sqlite.exec("UPDATE projects SET index_status = 'idle' WHERE index_status IN ('queued', 'indexing')");
     })();
+    this.clearFocusCache();
   }
   state(project: string): { status: string; error: string | null; revision: string; indexed: boolean } {
     const row = this.sqlite.prepare("SELECT active_scopes, index_status, last_error FROM projects WHERE id = ?").get(project) as ProjectIndex | undefined;
@@ -37,12 +44,12 @@ export class GraphStore {
     this.sqlite.transaction(() => {
       if (event.type === "node_batch") {
         const insert = this.sqlite.prepare(`INSERT OR REPLACE INTO nodes
-          (project_id,revision,scope_key,id,kind,language,name,display_name,containing_type,file_path,source_text,data)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
+          (project_id,revision,scope_key,id,kind,language,name,arguments,display_name,containing_type,file_path,source_text,data)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
         for (const n of event.items) {
           this.validateNode(n);
           const { source_text, kind, language, ...node } = n;
-          insert.run(event.project_id, event.request_id, event.scope_key, n.id, kind, language, n.name, n.display_name, n.containing_type, n.file_path, source_text, JSON.stringify(node));
+          insert.run(event.project_id, event.request_id, event.scope_key, n.id, kind, language, n.name, n.arguments, n.display_name, n.containing_type, n.file_path, source_text, JSON.stringify(node));
         }
       } else {
         const insert = this.sqlite.prepare("INSERT OR IGNORE INTO edges (project_id,revision,scope_key,source,target,kind) VALUES (?,?,?,?,?,?)");
@@ -51,7 +58,7 @@ export class GraphStore {
     })();
   }
   private validateNode(n: IndexedNode): void {
-    if (!n.id || !n.file_path || !n.location || typeof n.source_text !== "string") throw new Error("Invalid node in analyzer stream");
+    if (!n.id || !n.file_path || !n.location || typeof n.name !== "string" || typeof n.arguments !== "string" || typeof n.source_text !== "string") throw new Error("Invalid node in analyzer stream");
   }
   discard(project: string, revision: string): void {
     this.sqlite.transaction(() => {
@@ -71,6 +78,9 @@ export class GraphStore {
       for (const table of ["edges", "nodes"]) this.sqlite.prepare(`DELETE FROM ${table} WHERE project_id = @project AND NOT EXISTS
         (SELECT 1 FROM json_each(@scopes) a WHERE a.key = ${table}.scope_key AND a.value = ${table}.revision)`).run({ project, scopes: JSON.stringify(scopes) });
     })();
+    // Invalidate only after committing. Failed/stale indexing keeps the active
+    // graph intact. Queries and activation run serially in the database worker.
+    this.clearFocusCache(project);
   }
   node(project: string, id: string): MethodNode {
     const row = this.sqlite.prepare(`${active} SELECT data FROM n WHERE id = @id LIMIT 1`).get({ project, id }) as { data: string } | undefined;
@@ -87,13 +97,18 @@ export class GraphStore {
     return { methods: Object.fromEntries(rows.map(r => { const n = JSON.parse(r.data) as MethodNode; return [n.id, n]; })), edges: [] };
   }
   focus(project: string, id: string): MethodGraph {
+    const revision = this.state(project).revision;
+    const cached = this.focusCache.get(project, revision, id);
+    if (cached) return cached;
     this.node(project, id);
     const cte = active.replace("WITH active", "WITH RECURSIVE active") + `,
       callers(id) AS (SELECT @id UNION SELECT e.source FROM e JOIN callers c ON e.target = c.id),
       visible(id) AS (SELECT id FROM callers UNION SELECT target FROM e WHERE source = @id)`;
     const rows = this.sqlite.prepare(`${cte} SELECT data FROM n JOIN visible USING(id)`).all({ project, id }) as { data: string }[];
     const edges = this.sqlite.prepare(`${cte} SELECT DISTINCT source,target,kind FROM e WHERE source IN (SELECT id FROM visible) AND target IN (SELECT id FROM visible)`).all({ project, id }) as MethodGraph["edges"];
-    return { methods: Object.fromEntries(rows.map(r => { const n = JSON.parse(r.data) as MethodNode; return [n.id, n]; })), edges };
+    const graph = { methods: Object.fromEntries(rows.map(r => { const n = JSON.parse(r.data) as MethodNode; return [n.id, n]; })), edges };
+    this.focusCache.set(project, revision, id, graph);
+    return graph;
   }
   classes(project: string): { id: string; name: string; count: number }[] {
     return this.sqlite.prepare(`${active} SELECT scope_key || ':' || containing_type id, containing_type name, COUNT(*) count FROM n GROUP BY scope_key, containing_type ORDER BY containing_type COLLATE NOCASE`).all({ project }) as { id: string; name: string; count: number }[];

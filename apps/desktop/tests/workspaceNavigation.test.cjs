@@ -1,0 +1,274 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const ts = require("typescript");
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+
+// Run the actual workspace hook's state/effects without DOM or Monaco. Tests
+// control promise completion order and flush renders at user/event boundaries.
+function hookRuntime() {
+  const slots = [];
+  let index = 0;
+  let dirty = true;
+  let value;
+  let hook;
+  const effects = [];
+  const same = (a, b) => a && b && a.length === b.length && a.every((item, i) => Object.is(item, b[i]));
+  const slot = create => slots[index] ?? (slots[index] = create());
+  const react = {
+    useState(initial) {
+      const state = slot(() => ({ value: typeof initial === "function" ? initial() : initial }));
+      index++;
+      state.set ??= next => { state.value = typeof next === "function" ? next(state.value) : next; dirty = true; };
+      return [state.value, state.set];
+    },
+    useRef(initial) { const ref = slot(() => ({ current: initial })); index++; return ref; },
+    useCallback(callback, deps) {
+      const state = slot(() => ({})); index++;
+      if (!same(state.deps, deps)) { state.callback = callback; state.deps = deps; }
+      return state.callback;
+    },
+    useEffect(effect, deps) {
+      const state = slot(() => ({})); index++;
+      if (!same(state.deps, deps)) {
+        state.deps = deps;
+        effects.push(() => { state.cleanup?.(); state.cleanup = effect(); });
+      }
+    },
+  };
+  return {
+    react,
+    setHook: next => { hook = next; },
+    flush() {
+      let iterations = 0;
+      while (dirty || effects.length) {
+        if (++iterations > 100) throw new Error("Hook did not settle");
+        if (dirty) { dirty = false; index = 0; value = hook(); }
+        effects.splice(0).forEach(effect => effect());
+      }
+      return value;
+    },
+    dispose: () => slots.forEach(state => state.cleanup?.()),
+  };
+}
+
+function load(relative, dependencies, ui, storage) {
+  const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src", relative), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const exported = {};
+  new Function("exports", "require", "window", "localStorage", code)(exported, name => {
+    assert.ok(name in dependencies, `Unexpected import: ${name}`);
+    return dependencies[name];
+  }, ui, storage);
+  return exported;
+}
+
+async function fixture(t, restoredId) {
+  const runtime = hookRuntime();
+  t.after(() => runtime.dispose());
+  const graph = { methods: Object.fromEntries(["A", "B", "C", "D", "E"].map(id => [id, {
+    id, name: id, arguments: "()", display_name: `Sample.${id}()`, fully_qualified_name: `Sample.${id}()`,
+  }])), edges: [
+    { source: "A", target: "B", kind: "calls" }, { source: "A", target: "C", kind: "calls" },
+    { source: "B", target: "D", kind: "calls" }, { source: "C", target: "E", kind: "calls" },
+  ] };
+  const roots = id => ({ project_id: id, source_path: `/sample/${id}.csproj`,
+    graph: { methods: { A: graph.methods.A }, edges: [] }, revision: "v1", status: "ready", error: null });
+  const handlers = {
+    focus: async (_project, id) => { if (!graph.methods[id]) throw new Error(`method not found: ${id}`); return graph; },
+    source: async (_project, id) => ({ code: `void ${id}() {}`, start_line: 1, version: "v1" }),
+    roots: async id => roots(id),
+  };
+  const listeners = new Map();
+  const requests = [];
+  const ui = { confirm: () => true, alert: () => {} };
+  const values = new Map(restoredId ? [["codegraph:lastSelected:p", restoredId]] : []);
+  const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
+  const backend = {
+    listProjects: async () => ["p", "q"].map(id => ({ id, path: `/sample/${id}.csproj` })),
+    setActiveProject: async () => {},
+    onLoadProgress: fn => { listeners.set("progress", fn); return () => listeners.delete("progress"); },
+    onIndexStatus: fn => { listeners.set("status", fn); return () => listeners.delete("status"); },
+    loadProject: async id => roots(id),
+    closeProject: async () => {},
+    getFocusGraph: (project, id) => { requests.push({ project, id }); return handlers.focus(project, id); },
+    getMethodSource: (project, id) => handlers.source(project, id),
+    getRoots: id => handlers.roots(id),
+  };
+  const { EditorDrafts } = load("workspace/editorDrafts.ts", {}, ui, storage);
+  const breadcrumbs = load("workspace/breadcrumbs.ts", {}, ui, storage);
+  const { useWorkspace } = load("workspace/useWorkspace.ts", {
+    react: runtime.react, "../api/client": { backend }, "./editorDrafts": { EditorDrafts }, "./breadcrumbs": breadcrumbs,
+  }, ui, storage);
+  runtime.setHook(useWorkspace);
+  runtime.flush(); await tick(); runtime.flush();
+  const workspace = () => runtime.flush();
+  const open = async (project = "p") => { await workspace().openRecent(project); await tick(); workspace(); };
+  const select = async (id, intent = { kind: "traverse" }, project = "p") => {
+    const pending = workspace().select(project, id, intent);
+    workspace();
+    const result = await pending;
+    await tick(); workspace();
+    return result;
+  };
+  const tab = (project = "p") => workspace().tabs.find(tab => tab.id === project);
+  const trail = (project = "p") => tab(project).breadcrumbs.map(crumb => crumb.id);
+  const status = async update => { listeners.get("status")(update); workspace(); await tick(); workspace(); };
+  await open();
+  return { workspace, open, select, tab, trail, status, handlers, ui, storage, requests, graph };
+}
+
+test("workspace trails survive tab switches, reset on lookups, and seed on reopen", async t => {
+  const f = await fixture(t);
+  assert.deepEqual(f.trail(), []);
+  for (const id of ["A", "B", "D"]) assert.equal(await f.select(id), true);
+  assert.deepEqual(f.trail(), ["A", "B", "D"]);
+  await f.select("B", { kind: "breadcrumb", index: 1 });
+  assert.deepEqual(f.trail(), ["A", "B"]);
+  await f.select("C"); await f.select("C");
+  assert.deepEqual(f.trail(), ["A", "B", "C"]);
+  await f.open("q"); await f.select("E", { kind: "lookup" }, "q");
+  f.workspace().setActiveTab("p");
+  assert.deepEqual(f.trail(), ["A", "B", "C"]);
+  assert.deepEqual(f.trail("q"), ["E"]);
+  await f.open("p"); // Opening an already-open project preserves its trail.
+  assert.deepEqual(f.trail(), ["A", "B", "C"]);
+  await f.select("D", { kind: "lookup" });
+  assert.deepEqual(f.trail(), ["D"]);
+  f.workspace().closeTab("p");
+  assert.equal(f.tab(), undefined);
+  await f.open("p");
+  assert.deepEqual(f.trail(), ["D"]);
+  await f.select(null);
+  assert.deepEqual(f.trail(), []);
+  assert.equal(f.tab().focusRequest, null);
+});
+
+test("restored selection begins a single-node trail", async t => {
+  const f = await fixture(t, "D");
+  assert.deepEqual(f.trail(), ["D"]);
+  assert.equal(f.tab().focusRequest.id, "D");
+});
+
+test("cancelled unsaved-edit navigation changes neither history nor focus", async t => {
+  const f = await fixture(t);
+  await f.select("A");
+  f.workspace().changeDraft("p", "A", "unsaved");
+  const previousFocus = f.tab().focusRequest;
+  f.ui.confirm = () => false;
+  assert.equal(await f.select("B"), false);
+  assert.deepEqual(f.trail(), ["A"]);
+  assert.equal(f.tab().selectedId, "A");
+  assert.equal(f.tab().focusRequest, previousFocus);
+  assert.equal(f.tab().draft, "unsaved");
+  assert.deepEqual(f.requests.map(request => request.id), ["A"]);
+});
+
+test("superseded requests cannot append breadcrumbs, recenter, or overwrite stored selection", async t => {
+  const f = await fixture(t);
+  await f.select("A");
+  const old = deferred();
+  f.handlers.focus = async (_project, id) => id === "B" ? old.promise : f.graph;
+  const pending = f.workspace().select("p", "B", { kind: "traverse" });
+  const previousFocus = f.tab().focusRequest;
+  assert.deepEqual(f.trail(), ["A"]);
+  await f.select("D");
+  const latestFocus = f.tab().focusRequest;
+  assert.notEqual(latestFocus, previousFocus);
+  old.resolve(f.graph);
+  assert.equal(await pending, false);
+  assert.deepEqual(f.trail(), ["A", "D"]);
+  assert.equal(f.tab().focusRequest, latestFocus);
+  assert.equal(f.storage.getItem("codegraph:lastSelected:p"), "D");
+});
+
+test("source-read errors still commit valid graph navigation", async t => {
+  const f = await fixture(t);
+  await f.select("A");
+  f.handlers.source = async () => { throw new Error("Source is newer than the graph"); };
+  assert.equal(await f.select("B"), true);
+  assert.deepEqual(f.trail(), ["A", "B"]);
+  assert.equal(f.tab().focusRequest.id, "B");
+  assert.match(f.tab().error, /Source is newer/);
+});
+
+test("refresh preserves history and completes a navigation overtaken by indexing", async t => {
+  const f = await fixture(t);
+  await f.select("A");
+  const old = deferred(); let requests = 0;
+  const revised = { ...f.graph, methods: { ...f.graph.methods, B: { ...f.graph.methods.B, arguments: "(int)", display_name: "Sample.B(int)" } } };
+  f.handlers.focus = async () => ++requests === 1 ? old.promise : revised;
+  const pending = f.workspace().select("p", "B", { kind: "traverse" });
+  f.workspace();
+  await f.status({ project_id: "p", status: "ready", revision: "v2" });
+  assert.deepEqual(f.trail(), ["A", "B"]);
+  assert.equal(f.tab().breadcrumbs[1].displayName, "B");
+  const latestFocus = f.tab().focusRequest;
+  old.resolve(f.graph); assert.equal(await pending, false);
+  await f.status({ project_id: "p", status: "ready", revision: "v3" });
+  assert.deepEqual(f.trail(), ["A", "B"]);
+  assert.equal(f.tab().focusRequest, latestFocus);
+  f.workspace().reloadSource("p", "B");
+  await tick();
+  assert.deepEqual(f.trail(), ["A", "B"]);
+});
+
+test("missing historical methods fall back to roots without committing their navigation", async t => {
+  const f = await fixture(t);
+  for (const id of ["A", "B", "D"]) await f.select(id);
+  f.handlers.focus = async () => { throw new Error("method not found: B"); };
+  assert.equal(await f.select("B", { kind: "breadcrumb", index: 1 }), false);
+  assert.deepEqual(f.trail(), []);
+  assert.equal(f.tab().selectedId, null);
+  assert.equal(f.tab().focusRequest, null);
+  assert.match(f.tab().error, /method not found/);
+});
+
+test("closed tabs cannot be recreated by late focus responses", async t => {
+  const f = await fixture(t);
+  await f.select("A");
+  const old = deferred();
+  f.handlers.focus = async () => old.promise;
+  const pending = f.workspace().select("p", "B", { kind: "traverse" });
+  f.workspace().closeTab("p");
+  old.resolve(f.graph);
+  assert.equal(await pending, false);
+  assert.equal(f.tab(), undefined);
+});
+
+test("transient focus/root failures retain the completed trail and focus", async t => {
+  const f = await fixture(t);
+  await f.select("A");
+  const previousFocus = f.tab().focusRequest;
+  const previousSource = f.tab().source;
+  f.handlers.focus = async () => { throw new Error("database unavailable"); };
+  f.handlers.roots = async () => { throw new Error("database unavailable"); };
+  assert.equal(await f.select("B"), false);
+  assert.deepEqual(f.trail(), ["A"]);
+  assert.equal(f.tab().focusRequest, previousFocus);
+  assert.equal(f.tab().selectedId, "A");
+  assert.equal(f.tab().source, previousSource);
+  assert.equal(await f.select(null), false);
+  assert.deepEqual(f.trail(), ["A"]);
+  assert.equal(f.tab().focusRequest, previousFocus);
+  assert.equal(f.tab().selectedId, "A");
+});
+
+test("stale breadcrumb indices are rejected before fetching or moving focus", async t => {
+  const f = await fixture(t);
+  await f.select("A"); await f.select("B");
+  const previousFocus = f.tab().focusRequest;
+  const count = f.requests.length;
+  assert.equal(await f.select("A", { kind: "breadcrumb", index: 1 }), false);
+  assert.equal(f.requests.length, count);
+  assert.deepEqual(f.trail(), ["A", "B"]);
+  assert.equal(f.tab().focusRequest, previousFocus);
+});
