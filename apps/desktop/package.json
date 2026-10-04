@@ -7,6 +7,7 @@
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
+    "test": "bun run build:electron && node ../../scripts/test-desktop.cjs",
     "build": "tsc -b && vite build",
     "build:electron": "tsc -p tsconfig.electron.json && echo '{\"type\":\"commonjs\"}' > dist-electron/package.json && node -e \"require('node:fs').cpSync('electron/db/migrations','dist-electron/db/migrations',{recursive:true})\"",
     "db:generate": "drizzle-kit generate",

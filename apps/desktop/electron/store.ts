@@ -9,6 +9,7 @@ import { openDatabase, type AppDatabase, type OpenDbOptions } from "./db/client"
 import { projects } from "./db/schema";
 import type { ProjectRow } from "./db/schema";
 import type { ProjectSummary } from "./types";
+import type Database from "better-sqlite3";
 
 function toSummary(row: ProjectRow): ProjectSummary {
   return {
@@ -20,11 +21,13 @@ function toSummary(row: ProjectRow): ProjectSummary {
 }
 
 export class ProjectStore {
+  readonly sqlite: Database.Database;
   private db: AppDatabase;
   private closeDb: () => void;
 
   constructor(userDataDir: string, opts: OpenDbOptions = {}) {
     const opened = openDatabase(userDataDir, opts);
+    this.sqlite = opened.sqlite;
     this.db = opened.db;
     this.closeDb = opened.close;
   }

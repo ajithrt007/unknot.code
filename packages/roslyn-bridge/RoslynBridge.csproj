@@ -1,25 +1,39 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <RootNamespace>CodeGraph.RoslynBridge</RootNamespace>
     <AssemblyName>RoslynBridge</AssemblyName>
     <!--
-      The Rust side spawns the published apphost executable and captures the
-      JSON graph document it prints to stdout. `dotnet publish` with
-      self-contained mode (see scripts/build-roslyn-bridge.sh) bundles the
-      .NET runtime, so the helper runs on machines with no .NET SDK/runtime
-      installed.
+      Electron owns one NDJSON worker. Framework-dependent publishing reuses
+      the installed SDK/MSBuild; do not ship SDK or MSBuild runtime assemblies.
     -->
     <OutputType>Exe</OutputType>
     <UseAppHost>true</UseAppHost>
+    <SelfContained>false</SelfContained>
+    <RollForward>Major</RollForward>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <RuntimeIdentifiers>osx-arm64;osx-x64;linux-x64;linux-arm64;win-x64;win-arm64</RuntimeIdentifiers>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <RoslynVersion>4.14.0</RoslynVersion>
+    <BridgeBuildVersion>17.11.48</BridgeBuildVersion>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <RoslynVersion>5.9.0</RoslynVersion>
+    <BridgeBuildVersion>18.0.2</BridgeBuildVersion>
+  </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.CodeAnalysis" Version="4.8.0" />
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="$(RoslynVersion)" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="$(RoslynVersion)" />
+    <PackageReference Include="Microsoft.Build.Locator" Version="1.11.2" />
+    <PackageReference Include="Microsoft.Build" Version="$(BridgeBuildVersion)" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Build.Framework" Version="$(BridgeBuildVersion)" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Build.Tasks.Core" Version="$(BridgeBuildVersion)" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Build.Utilities.Core" Version="$(BridgeBuildVersion)" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.NET.StringTools" Version="$(BridgeBuildVersion)" ExcludeAssets="runtime" PrivateAssets="all" />
+    <PackageReference Include="System.Security.Cryptography.Xml" Version="10.0.12" ExcludeAssets="runtime" PrivateAssets="all" />
   </ItemGroup>
 </Project>

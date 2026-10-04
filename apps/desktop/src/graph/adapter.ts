@@ -358,12 +358,15 @@ export function toReactFlowNodes(
 
 export function toReactFlowEdges(graph: MethodGraph): RFCallEdge[] {
   return graph.edges.map((edge) => ({
-    id: `${edge.source}->${edge.target}`,
+    id: JSON.stringify([edge.source, edge.target, edge.kind]),
     source: edge.source,
     target: edge.target,
     type: "smoothstep",
     animated: false,
-    style: EDGE_STYLE.default,
+    style: { ...EDGE_STYLE.default, ...(edge.kind === "calls" ? {} : { strokeDasharray: "5 4" }) },
+    label: edge.kind === "calls" ? undefined : edge.kind,
+    labelStyle: { fill: "var(--fg-muted)", fontSize: 10 },
+    labelBgStyle: { fill: "var(--bg)" },
     data: { role: "default", kind: edge.kind },
   }));
 }
@@ -423,7 +426,8 @@ export function applySelection(
     return {
       ...e,
       data: { ...(e.data ?? {}), role },
-      style: role === "default" ? DIMMED_EDGE_STYLE : EDGE_STYLE[role],
+      style: { ...(role === "default" ? DIMMED_EDGE_STYLE : EDGE_STYLE[role]),
+        ...(e.data?.kind === "calls" ? {} : { strokeDasharray: "5 4" }) },
     };
   });
 

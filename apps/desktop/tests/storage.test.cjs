@@ -1,0 +1,81 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { ProjectStore } = require("../dist-electron/store.js");
+const { GraphStore } = require("../dist-electron/db/graphStore.js");
+
+function fixture(t) {
+  const registry = new ProjectStore(require("node:os").tmpdir(), { dbFileName: ":memory:" });
+  t.after(() => registry.close());
+  const project = registry.upsert("/test/root").id;
+  const store = new GraphStore(registry.sqlite);
+  const batch = (revision, scope, ids, edges = []) => {
+    store.ingest({ version: 1, type: "node_batch", project_id: project, request_id: revision, scope_key: scope,
+      items: ids.map(id => ({ id, kind: "method", language: "csharp", name: id, display_name: `C.${id}()`, fully_qualified_name: `C.${id}()`, containing_type: "C", file_path: "/test/C.cs", source_text: `void ${id}() {\n  Example();\n}`,
+        location: { file_path: "/test/C.cs", start_line: 10, start_column: 1, end_line: 12, end_column: 2 } })) });
+    store.ingest({ version: 1, type: "edge_batch", project_id: project, request_id: revision, scope_key: scope,
+      items: edges.map(([source, target]) => ({ source, target, kind: "calls" })) });
+  };
+  return { registry, project, store, batch };
+}
+test("staging is invisible; activation and invalid-edge rollback are atomic", t => {
+  const { project, store, batch } = fixture(t);
+  batch("v1", "a", ["A", "B"], [["A", "B"]]);
+  assert.deepEqual(store.roots(project).methods, {});
+  store.activate(project, "v1", ["a"], ["a"]);
+  batch("v2", "a", ["New"], [["New", "Missing"]]);
+  assert.equal(store.node(project, "A").name, "A");
+  assert.throws(() => store.activate(project, "v2", ["a"], ["a"]), /missing endpoint/);
+  assert.equal(store.node(project, "A").name, "A");
+  store.discard(project, "v2");
+  assert.deepEqual(Object.keys(store.roots(project).methods), ["A"]);
+});
+test("focus includes recursive callers and immediate callees, is cycle-safe", t => {
+  const { project, store, batch } = fixture(t);
+  batch("v1", "a", ["A", "B", "C", "D", "E", "unused"], [["A", "B"], ["B", "C"], ["C", "B"], ["C", "D"], ["D", "E"]]);
+  store.activate(project, "v1", ["a"], ["a"]);
+  assert.deepEqual(Object.keys(store.focus(project, "C").methods).sort(), ["A", "B", "C", "D"]);
+  assert.equal(store.focus(project, "C").edges.length, 4);
+  assert.deepEqual(Object.keys(store.roots(project).methods).sort(), ["A", "unused"]);
+});
+test("scope replacement retains untouched scopes and removes deleted scopes", t => {
+  const { project, store, batch, registry } = fixture(t);
+  batch("v1", "a", ["A"], [["A", "B"]]); batch("v1", "b", ["B"]);
+  store.activate(project, "v1", ["a", "b"], ["a", "b"]);
+  batch("v2", "a", ["New"], [["New", "B"]]);
+  store.activate(project, "v2", ["a"], ["a", "b"]);
+  assert.equal(store.node(project, "B").name, "B");
+  assert.throws(() => store.node(project, "A"));
+  batch("v3", "a", ["Final"]);
+  store.activate(project, "v3", ["a"], ["a"]);
+  assert.throws(() => store.node(project, "B"));
+  batch("interrupted", "a", ["Stray"]); store.cleanup();
+  assert.equal(registry.sqlite.prepare("SELECT count(*) n FROM nodes").get().n, 1);
+});
+test("indexed source search preserves source lines; class and completion queries", t => {
+  const { project, store, batch } = fixture(t);
+  batch("v1", "a", ["Alpha", "Beta"]); store.activate(project, "v1", ["a"], ["a"]);
+  assert.equal(store.search(project, "example")[0].line_number, 11);
+  const classes = store.classes(project);
+  assert.equal(classes[0].count, 2);
+  assert.equal(store.methods(project, classes[0].id).length, 2);
+  assert.deepEqual(store.symbols(project, "Al", true).map(n => n.id), ["Alpha"]);
+});
+test("recursive focus does not truncate long caller chains", t => {
+  const { project, store, batch } = fixture(t);
+  const ids = Array.from({ length: 1500 }, (_, i) => String(i));
+  batch("v1", "a", ids, ids.slice(1).map((id, i) => [String(i), id]));
+  store.activate(project, "v1", ["a"], ["a"]);
+  assert.equal(Object.keys(store.focus(project, "1499").methods).length, 1500);
+});
+test("recursive focus crosses dispatch and implementation edges with their kinds intact", t => {
+  const { project, store, batch } = fixture(t);
+  batch("v1", "a", ["Startup", "Login", "Handler", "Interface", "Implementation"], [["Startup", "Login"], ["Handler", "Interface"]]);
+  store.ingest({ version: 1, type: "edge_batch", project_id: project, request_id: "v1", scope_key: "a", items: [
+    { source: "Login", target: "Handler", kind: "dispatches" },
+    { source: "Interface", target: "Implementation", kind: "implements" },
+  ] });
+  store.activate(project, "v1", ["a"], ["a"]);
+  const graph = store.focus(project, "Implementation");
+  assert.deepEqual(Object.keys(graph.methods).sort(), ["Handler", "Implementation", "Interface", "Login", "Startup"]);
+  assert.deepEqual(graph.edges.map(e => e.kind).sort(), ["calls", "calls", "dispatches", "implements"]);
+});

@@ -34,34 +34,38 @@ export function registerIpc(mainWindow: BrowserWindow, service: GraphService): v
   ipcMain.handle(
     "codegraph:close-project",
     (_event, args: { project_id: string }) => {
-      service.closeProject(args.project_id);
+      return service.closeProject(args.project_id);
     },
   );
 
   ipcMain.handle(
     "codegraph:delete-project",
     (_event, args: { project_id: string }) => {
-      service.deleteProject(args.project_id);
+      return service.deleteProject(args.project_id);
     },
   );
 
   ipcMain.handle(
-    "codegraph:get-method",
+    "codegraph:get-focus-graph",
     (_event, args: { project_id: string; id: string }) =>
-      service.method(args.project_id, args.id),
+      service.focus(args.project_id, args.id),
   );
 
   ipcMain.handle(
-    "codegraph:get-callers",
-    (_event, args: { project_id: string; id: string }) =>
-      service.callers(args.project_id, args.id),
+    "codegraph:get-root-methods",
+    (_event, args: { project_id: string }) => service.roots(args.project_id),
   );
 
   ipcMain.handle(
-    "codegraph:get-callees",
+    "codegraph:list-class-methods",
     (_event, args: { project_id: string; id: string }) =>
-      service.callees(args.project_id, args.id),
+      service.classMethods(args.project_id, args.id),
   );
+
+  ipcMain.handle("codegraph:list-classes", (_event, args: { project_id: string }) => service.classes(args.project_id));
+  ipcMain.handle("codegraph:search-symbols", (_event, args: { project_id: string; query: string }) => service.symbols(args.project_id, args.query));
+  ipcMain.handle("codegraph:complete-method-name", (_event, args: { project_id: string; prefix: string }) => service.completions(args.project_id, args.prefix));
+  ipcMain.handle("codegraph:set-active-project", (_event, args: { project_id: string | null }) => service.setActiveProject(args.project_id));
 
   ipcMain.handle(
     "codegraph:get-method-source",
@@ -71,8 +75,8 @@ export function registerIpc(mainWindow: BrowserWindow, service: GraphService): v
 
   ipcMain.handle(
     "codegraph:save-method-source",
-    (_event, args: { project_id: string; id: string; code: string }) =>
-      service.saveMethodSource(args.project_id, args.id, args.code),
+    (_event, args: { project_id: string; id: string; code: string; version: string }) =>
+      service.saveMethodSource(args.project_id, args.id, args.code, args.version),
   );
 
   ipcMain.handle(

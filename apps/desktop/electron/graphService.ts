@@ -1,305 +1,182 @@
-// In-memory graph state + filesystem watching.
-
 import * as chokidar from "chokidar";
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
-import { analyzePath, type ProgressFn } from "./analyzer";
-import { ProjectStore } from "./store";
-import {
-  calleesOf,
-  callersOf,
-  type LoadedGraph,
-  type MethodGraph,
-  type MethodSource,
-  type SearchMatch,
-} from "./types";
-
-const MAX_SEARCH_LINES_PER_METHOD = 5;
-const MAX_SEARCH_RESULTS = 100;
-const SEARCH_READ_CONCURRENCY = 8;
+import { createHash } from "node:crypto";
+import { GraphDatabase } from "./db/graphDatabase";
+import { RoslynWorker } from "./bridge";
+import { IndexScheduler, type IndexStatus } from "./indexScheduler";
+import type { LoadedGraph, LoadProgress, MethodSource } from "./types";
 
 export class GraphService {
-  private graphs = new Map<string, LoadedGraph>();
+  private database!: GraphDatabase;
+  private scheduler!: IndexScheduler;
   private watchers = new Map<string, chokidar.FSWatcher>();
+  private progress = new Map<string, (progress: LoadProgress) => void>();
   private pendingFileWrites = new Map<string, Promise<void>>();
-  private store: ProjectStore | null = null;
-  private resourceDirs: string[] = [];
+  private sourceSnapshots = new Map<string, { text: string; version: string; start: number; end: number }>();
+  onIndexStatus: ((status: IndexStatus) => void) | null = null;
 
-  init(userDataDir: string, resourceDirs: string[]): void {
-    this.store = new ProjectStore(userDataDir);
-    this.resourceDirs = resourceDirs;
-  }
-
-  private db(): ProjectStore {
-    if (!this.store) throw new Error("project store not initialized");
-    return this.store;
-  }
-
-  listProjects() {
-    return this.db().list();
-  }
-
-  async openProject(inputPath: string, progress: ProgressFn): Promise<LoadedGraph> {
-    let canonical: string;
-    try {
-      canonical = await fs.realpath(inputPath);
-    } catch {
-      throw new Error(`cannot open ${inputPath}: path does not exist`);
-    }
-    const project = this.db().upsert(canonical);
-    const loaded = await this.analyze(project.id, canonical, progress);
-    await this.installWatcher(project.id, canonical);
-    return loaded;
-  }
-
-  async loadProject(projectId: string, progress: ProgressFn): Promise<LoadedGraph> {
-    const cached = this.graphs.get(projectId);
-    if (cached) return cached;
-    const project = this.db().byId(projectId);
-    try {
-      await fs.access(project.path);
-    } catch {
-      throw new Error(`project unavailable: ${project.path}`);
-    }
-    const loaded = await this.analyze(project.id, project.path, progress);
-    await this.installWatcher(project.id, project.path);
-    return loaded;
-  }
-
-  async refreshProject(projectId: string): Promise<LoadedGraph> {
-    const project = this.db().byId(projectId);
-    return this.analyze(project.id, project.path, () => undefined);
-  }
-
-  deleteProject(projectId: string): void {
-    this.closeProject(projectId);
-    this.db().remove(projectId);
-  }
-
-  closeProject(projectId: string): void {
-    this.graphs.delete(projectId);
-    const watcher = this.watchers.get(projectId);
-    if (watcher) {
-      void watcher.close().catch(() => undefined);
-      this.watchers.delete(projectId);
-    }
-  }
-
-  method(projectId: string, id: string) {
-    const graph = this.current(projectId).graph;
-    const node = graph.methods[id];
-    if (!node) throw new Error(`method not found: ${id}`);
-    return node;
-  }
-
-  callers(projectId: string, id: string) {
-    return callersOf(this.current(projectId).graph, id);
-  }
-
-  callees(projectId: string, id: string) {
-    return calleesOf(this.current(projectId).graph, id);
-  }
-
-  async methodSource(projectId: string, id: string): Promise<MethodSource> {
-    const method = this.method(projectId, id);
-    let source: string;
-    try {
-      await this.waitForPendingWrite(method.file_path);
-      source = await fs.readFile(method.file_path, "utf8");
-    } catch (e) {
-      throw new Error(`cannot read source: ${(e as Error).message}`);
-    }
-    const lines = source.split(/\r?\n/);
-    const start = Math.max(0, method.location.start_line - 1);
-    const end = Math.min(lines.length, method.location.end_line);
-    return {
-      code: lines.slice(start, end).join("\n"),
-      start_line: method.location.start_line,
+  async init(userDataDir: string, resourceDirs: string[]): Promise<void> {
+    this.database = new GraphDatabase(userDataDir);
+    await this.database.ready;
+    this.scheduler = new IndexScheduler(this.database, new RoslynWorker(resourceDirs));
+    this.scheduler.onStatus = status => this.onIndexStatus?.(status);
+    this.scheduler.onEvent = async event => {
+      if (event.type === "index_started") {
+        const watcher = this.watchers.get(event.project_id);
+        if (watcher) {
+          watcher.add(event.watch_roots);
+          for (const root of event.watch_roots) watcher.add(this.ancestorConfigPaths(root));
+        }
+      } else if (event.type === "progress") {
+        const root = await this.database.registry("byId", event.project_id);
+        this.progress.get(event.project_id)?.({ target: root.path, stage: event.stage, detail: event.detail, current: 0, total: 0 });
+      }
     };
   }
-
-  async saveMethodSource(projectId: string, id: string, code: string): Promise<void> {
-    const method = this.method(projectId, id);
+  listProjects() { return this.database.registry("list"); }
+  async openProject(input: string, progress: (progress: LoadProgress) => void): Promise<LoadedGraph> {
+    const canonical = await fs.realpath(input);
+    const project = await this.database.registry("upsert", canonical);
+    return this.loadProject(project.id, progress);
+  }
+  async loadProject(projectId: string, progress: (progress: LoadProgress) => void): Promise<LoadedGraph> {
+    const project = await this.database.registry("byId", projectId);
+    await fs.access(project.path);
+    if (!this.scheduler.has(projectId)) {
+      this.scheduler.open(projectId, project.path);
+      this.progress.set(projectId, progress);
+      try {
+        await this.installWatcher(projectId, project.path);
+        const state = await this.database.graph("state", projectId);
+        // Watch before indexing so changes during the initial pass are not missed.
+        const completed = state.indexed ? null : this.scheduler.wait(projectId);
+        this.scheduler.enqueue(projectId, undefined, true, true);
+        if (completed) await completed;
+      } catch (error) {
+        await this.closeProject(projectId);
+        throw error;
+      }
+    }
+    return this.loaded(projectId);
+  }
+  private async loaded(projectId: string): Promise<LoadedGraph> {
+    const [project, state] = await Promise.all([
+      this.database.registry("byId", projectId), this.database.graph("snapshot", projectId),
+    ]);
+    return { project_id: projectId, source_path: project.path, graph: state.graph, revision: state.revision, status: state.status, error: state.error };
+  }
+  async refreshProject(projectId: string): Promise<LoadedGraph> {
+    this.requireOpen(projectId);
+    const completed = this.scheduler.wait(projectId);
+    this.scheduler.enqueue(projectId, undefined, true, true);
+    await completed;
+    return this.loaded(projectId);
+  }
+  async closeProject(projectId: string): Promise<void> {
+    const watcher = this.watchers.get(projectId);
+    this.watchers.delete(projectId);
+    this.progress.delete(projectId);
+    for (const key of this.sourceSnapshots.keys()) if (key.startsWith(projectId + "\0")) this.sourceSnapshots.delete(key);
+    await watcher?.close();
+    await this.scheduler.close(projectId);
+  }
+  async deleteProject(projectId: string): Promise<void> {
+    await this.closeProject(projectId);
+    await this.database.registry("remove", projectId);
+  }
+  setActiveProject(projectId: string | null): void { this.scheduler.setActive(projectId); }
+  roots(projectId: string) { this.requireOpen(projectId); return this.loaded(projectId); }
+  focus(projectId: string, id: string) { this.requireOpen(projectId); return this.database.graph("focus", projectId, id); }
+  classes(projectId: string) { this.requireOpen(projectId); return this.database.graph("classes", projectId); }
+  classMethods(projectId: string, id: string) { this.requireOpen(projectId); return this.database.graph("methods", projectId, id); }
+  symbols(projectId: string, query: string) { this.requireOpen(projectId); return this.database.graph("symbols", projectId, query); }
+  completions(projectId: string, query: string) { this.requireOpen(projectId); return this.database.graph("symbols", projectId, query, true); }
+  searchMethods(projectId: string, query: string) { this.requireOpen(projectId); return this.database.graph("search", projectId, query); }
+  private requireOpen(projectId: string): void {
+    if (!this.scheduler.has(projectId)) throw new Error("Project is closed");
+  }
+  async methodSource(projectId: string, id: string): Promise<MethodSource> {
+    this.requireOpen(projectId);
+    const { method, text } = await this.database.graph("source", projectId, id);
+    await this.pendingFileWrites.get(method.file_path)?.catch(() => undefined);
+    const source = await fs.readFile(method.file_path, "utf8");
+    const lines = source.split(/\r?\n/);
+    const span = lines.slice(method.location.start_line - 1, method.location.end_line);
+    if (span.length) {
+      span[span.length - 1] = span[span.length - 1].slice(0, method.location.end_column - 1);
+      span[0] = span[0].slice(method.location.start_column - 1);
+    }
+    if (span.join("\n") !== text.replace(/\r\n/g, "\n")) throw new Error("Source is newer than the graph. Wait for indexing, then select the method again.");
+    const version = this.sourceVersion(source);
+    this.sourceSnapshots.set(projectId + "\0" + id, {
+      text: source, version, start: method.location.start_line - 1, end: method.location.end_line,
+    });
+    return { code: lines.slice(method.location.start_line - 1, method.location.end_line).join("\n"), start_line: method.location.start_line, version };
+  }
+  async saveMethodSource(projectId: string, id: string, code: string, version: string): Promise<MethodSource> {
+    this.requireOpen(projectId);
+    const method = await this.database.graph("node", projectId, id);
     const filePath = method.file_path;
+    const key = projectId + "\0" + id;
     const previous = this.pendingFileWrites.get(filePath) ?? Promise.resolve();
     const operation = previous.catch(() => undefined).then(async () => {
-      let source: string;
-      try {
-        source = await fs.readFile(filePath, "utf8");
-      } catch (e) {
-        throw new Error(`cannot read source: ${(e as Error).message}`);
-      }
+      const expected = this.sourceSnapshots.get(key);
+      const source = await fs.readFile(filePath, "utf8");
+      if (!expected || version !== expected.version || source !== expected.text) throw new Error("Source changed since it was loaded. Reload the method before saving.");
       const lines = source.split(/\r?\n/);
-      const start = Math.max(0, method.location.start_line - 1);
-      const end = Math.min(lines.length, method.location.end_line);
-      if (start >= lines.length || end > lines.length || start >= end) {
-        throw new Error(
-          "method source range is no longer valid; refresh the graph first",
-        );
-      }
+      const { start, end } = expected;
+      if (start < 0 || start >= end || end > lines.length) throw new Error("Method source range is no longer valid. Reload first.");
+      const newline = source.includes("\r\n") ? "\r\n" : "\n";
       const replacement = code.split(/\r?\n/);
       lines.splice(start, end - start, ...replacement);
-      const trailingNewline = source.endsWith("\n");
-      let next = lines.join("\n");
-      if (trailingNewline) next += "\n";
-      try {
-        await fs.writeFile(filePath, next);
-      } catch (e) {
-        throw new Error(`cannot write source: ${(e as Error).message}`);
-      }
+      const next = lines.join(newline);
+      await fs.writeFile(filePath, next);
+      const nextVersion = this.sourceVersion(next);
+      this.sourceSnapshots.set(key, { text: next, version: nextVersion, start, end: start + replacement.length });
+      this.scheduler.enqueue(projectId, filePath);
+      return { code, start_line: start + 1, version: nextVersion };
     });
-    this.pendingFileWrites.set(filePath, operation);
-    try {
-      await operation;
-    } finally {
-      if (this.pendingFileWrites.get(filePath) === operation) {
-        this.pendingFileWrites.delete(filePath);
-      }
+    const completion = operation.then(() => undefined, () => undefined);
+    this.pendingFileWrites.set(filePath, completion);
+    try { return await operation; } finally {
+      if (this.pendingFileWrites.get(filePath) === completion) this.pendingFileWrites.delete(filePath);
     }
   }
-
-  async searchMethods(projectId: string, query: string): Promise<SearchMatch[]> {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return [];
-    const graph = this.current(projectId).graph;
-    const methods = Object.values(graph.methods).sort((a, b) =>
-      a.display_name.localeCompare(b.display_name),
-    );
-    const filePaths = [...new Set(methods.map((method) => method.file_path))];
-    const sources = new Map<string, string>();
-    let nextPath = 0;
-    const readNext = async (): Promise<void> => {
-      for (;;) {
-        const index = nextPath++;
-        if (index >= filePaths.length) return;
-        const filePath = filePaths[index];
-        try {
-          await this.waitForPendingWrite(filePath);
-          sources.set(filePath, await fs.readFile(filePath, "utf8"));
-        } catch {
-          // A missing or unreadable source file contributes no matches.
-        }
-      }
+  private sourceVersion(source: string): string { return createHash("sha256").update(source).digest("hex"); }
+  private async installWatcher(id: string, input: string): Promise<void> {
+    const stat = await fs.stat(input);
+    const root = stat.isDirectory() ? input : path.dirname(input);
+    const watcher = chokidar.watch([root, ...this.ancestorConfigPaths(root)], {
+      ignoreInitial: true, ignored: /(^|[/\\])(\.git|bin|obj|node_modules)([/\\]|$)/,
+      awaitWriteFinish: { stabilityThreshold: 200, pollInterval: 100 },
+    });
+    const changed = (event: string, file: string) => {
+      const basename = path.basename(file).toLowerCase();
+      const relevant = /\.(cs|csproj|sln|props|targets)$/.test(basename) || ["global.json", "nuget.config", "packages.lock.json"].includes(basename);
+      if (!relevant) return;
+      this.scheduler.enqueue(id, path.resolve(file), event !== "change" || !basename.endsWith(".cs"));
     };
-    await Promise.all(
-      Array.from(
-        { length: Math.min(SEARCH_READ_CONCURRENCY, filePaths.length) },
-        readNext,
-      ),
-    );
-    const out: SearchMatch[] = [];
-    for (const method of methods) {
-      if (out.length >= MAX_SEARCH_RESULTS) break;
-      const source = sources.get(method.file_path);
-      if (source === undefined) continue;
-      const lines = source.split(/\r?\n/);
-      for (const [line_number, line_text] of findLineMatches(
-        lines,
-        method.location.start_line,
-        method.location.end_line,
-        needle,
-        MAX_SEARCH_LINES_PER_METHOD,
-      )) {
-        out.push({ method, line_number, line_text });
-        if (out.length >= MAX_SEARCH_RESULTS) break;
-      }
-    }
-    return out;
+    watcher.on("all", changed);
+    watcher.on("error", error => this.onIndexStatus?.({ project_id: id, status: "error", error: String(error) }));
+    this.watchers.set(id, watcher);
+    // Chokidar's initial scan must finish before the indexing snapshot starts.
+    await new Promise<void>((resolve, reject) => { watcher.once("ready", resolve); watcher.once("error", reject); });
   }
-
-  onFilesChanged: ((projectId: string) => void) | null = null;
-
-  dispose(): void {
-    for (const watcher of this.watchers.values()) {
-      void watcher.close().catch(() => undefined);
+  private ancestorConfigPaths(root: string): string[] {
+    const configs: string[] = [];
+    for (let directory = path.dirname(root); ; directory = path.dirname(directory)) {
+      for (const name of ["global.json", "NuGet.Config", "nuget.config", "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props"])
+        configs.push(path.join(directory, name));
+      if (path.dirname(directory) === directory) break;
     }
+    return configs;
+  }
+  async dispose(): Promise<void> {
+    await Promise.all([...this.watchers.values()].map(watcher => watcher.close()));
     this.watchers.clear();
-    this.graphs.clear();
-    this.pendingFileWrites.clear();
-    this.store?.close();
-    this.store = null;
+    await this.scheduler.dispose();
+    await Promise.allSettled([...this.pendingFileWrites.values()]);
+    await this.database.close();
   }
-
-  private current(projectId: string): LoadedGraph {
-    const loaded = this.graphs.get(projectId);
-    if (!loaded) throw new Error(`project not open: ${projectId}`);
-    return loaded;
-  }
-
-  private async analyze(
-    projectId: string,
-    inputPath: string,
-    progress: ProgressFn,
-  ): Promise<LoadedGraph> {
-    let graph: MethodGraph;
-    try {
-      graph = await analyzePath(inputPath, progress, this.resourceDirs);
-    } catch (e) {
-      throw new Error((e as Error).message);
-    }
-    const loaded: LoadedGraph = {
-      project_id: projectId,
-      source_path: inputPath,
-      graph,
-    };
-    this.graphs.set(projectId, loaded);
-    return loaded;
-  }
-
-  private async installWatcher(
-    projectId: string,
-    projectPath: string,
-  ): Promise<void> {
-    if (this.watchers.has(projectId)) return;
-    let root = projectPath;
-    try {
-      if (!(await fs.stat(projectPath)).isDirectory()) {
-        root = path.dirname(projectPath);
-      }
-    } catch {
-      return;
-    }
-    const watcher = chokidar.watch(root, {
-      ignored: (p, stats) => {
-        if (p.includes(`${path.sep}.git${path.sep}`) || p.endsWith(`${path.sep}.git`)) return true;
-        if (p.includes(`${path.sep}bin${path.sep}`) || p.includes(`${path.sep}obj${path.sep}`)) return true;
-        if (stats?.isFile()) {
-          return !/\.(cs|csproj|sln|props|targets)$/i.test(p);
-        }
-        return false;
-      },
-      ignoreInitial: true,
-      persistent: true,
-    });
-    const fire = () => this.onFilesChanged?.(projectId);
-    watcher.on("add", fire).on("change", fire).on("unlink", fire);
-    // Don't overwrite a closer watcher installed concurrently.
-    if (!this.watchers.has(projectId)) this.watchers.set(projectId, watcher);
-    else void watcher.close().catch(() => undefined);
-  }
-
-  private async waitForPendingWrite(filePath: string): Promise<void> {
-    const pending = this.pendingFileWrites.get(filePath);
-    if (pending) await pending.catch(() => undefined);
-  }
-}
-
-function findLineMatches(
-  allLines: string[],
-  startLine: number,
-  endLine: number,
-  needle: string,
-  max: number,
-): Array<[number, string]> {
-  const start = Math.max(0, startLine - 1);
-  const end = Math.min(allLines.length, endLine);
-  if (start >= end || start >= allLines.length || max === 0) return [];
-  const out: Array<[number, string]> = [];
-  for (let i = start; i < end && out.length < max; i++) {
-    const line = allLines[i];
-    if (line.toLowerCase().includes(needle)) {
-      out.push([i + 1, line.trim()]);
-    }
-  }
-  return out;
 }

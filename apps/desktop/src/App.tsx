@@ -34,6 +34,8 @@ export default function App() {
           onSave={(methodId, code) =>
             workspace.saveSource(active.id, methodId, code)
           }
+          onDraft={(methodId, code) => workspace.changeDraft(active.id, methodId, code)}
+          onReloadSource={(methodId) => workspace.reloadSource(active.id, methodId)}
         />
       ) : null}
     </div>

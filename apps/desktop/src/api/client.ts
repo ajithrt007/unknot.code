@@ -4,6 +4,7 @@
 import type {
   LoadedGraph,
   MethodNode,
+  MethodGraph,
   MethodSource,
   ProjectSummary,
   SearchMatch,
@@ -40,31 +41,28 @@ export const backend = {
     invoke<void>("codegraph:close-project", { project_id: projectId }),
   deleteProject: (projectId: string) =>
     invoke<void>("codegraph:delete-project", { project_id: projectId }),
-  getMethod: (projectId: string, id: string) =>
-    invoke<MethodNode>("codegraph:get-method", {
+  getFocusGraph: (projectId: string, id: string) =>
+    invoke<MethodGraph>("codegraph:get-focus-graph", {
       project_id: projectId,
       id,
     }),
-  getCallers: (projectId: string, id: string) =>
-    invoke<MethodNode[]>("codegraph:get-callers", {
-      project_id: projectId,
-      id,
-    }),
-  getCallees: (projectId: string, id: string) =>
-    invoke<MethodNode[]>("codegraph:get-callees", {
-      project_id: projectId,
-      id,
-    }),
+  getRoots: (projectId: string) => invoke<LoadedGraph>("codegraph:get-root-methods", { project_id: projectId }),
+  listClasses: (projectId: string) => invoke<{ id: string; name: string; count: number }[]>("codegraph:list-classes", { project_id: projectId }),
+  listClassMethods: (projectId: string, id: string) => invoke<MethodNode[]>("codegraph:list-class-methods", { project_id: projectId, id }),
+  searchSymbols: (projectId: string, query: string) => invoke<MethodNode[]>("codegraph:search-symbols", { project_id: projectId, query }),
+  completeMethodName: (projectId: string, prefix: string) => invoke<MethodNode[]>("codegraph:complete-method-name", { project_id: projectId, prefix }),
+  setActiveProject: (projectId: string | null) => invoke<void>("codegraph:set-active-project", { project_id: projectId }),
   getMethodSource: (projectId: string, id: string) =>
     invoke<MethodSource>("codegraph:get-method-source", {
       project_id: projectId,
       id,
     }),
-  saveMethodSource: (projectId: string, id: string, code: string) =>
-    invoke<void>("codegraph:save-method-source", {
+  saveMethodSource: (projectId: string, id: string, code: string, version: string) =>
+    invoke<MethodSource>("codegraph:save-method-source", {
       project_id: projectId,
       id,
       code,
+      version,
     }),
   searchMethods: (projectId: string, query: string) =>
     invoke<SearchMatch[]>("codegraph:search-methods", {
@@ -80,9 +78,7 @@ export const backend = {
       total: number;
     }) => void,
   ) => window.electronAPI.on("project-load-progress", (p) => listener(p as never)),
-  onFilesChanged: (listener: (projectId: string) => void) =>
-    window.electronAPI.on("project-files-changed", (p) =>
-      listener(p as string),
-    ),
+  onIndexStatus: (listener: (status: { project_id: string; status: string; error?: string; revision?: string }) => void) =>
+    window.electronAPI.on("project-index-status", p => listener(p as never)),
   pickPath: () => window.electronAPI.pickPath(),
 };

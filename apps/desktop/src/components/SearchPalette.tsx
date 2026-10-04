@@ -36,10 +36,12 @@ function fileName(path: string): string {
 
 export function SearchPalette({
   projectId,
+  revision,
   onPick,
   onClose,
 }: {
   projectId: string;
+  revision: string;
   onPick: (methodId: string) => void;
   onClose: () => void;
 }) {
@@ -79,8 +81,8 @@ export function SearchPalette({
           setLoading(false);
         });
     }, DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [query, projectId]);
+    return () => { requestId.current += 1; window.clearTimeout(timer); };
+  }, [query, projectId, revision]);
 
   const pick = (index: number) => {
     const match = results[index];

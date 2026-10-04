@@ -1,214 +1,151 @@
-# CodeGraph (Electron + Bun)
+# CodeGraph
 
-A desktop developer tool that visualizes **method-level dependencies** in a
-codebase. Methods are graph nodes; calls between them are directed edges.
-Selecting a method highlights its callers and callees.
+An Electron desktop app for exploring C# method calls. React/React Flow renders
+the graph, Roslyn analyzes symbols, and SQLite stores the indexed graph locally.
 
-Initially supports **C#/.NET** (Roslyn). The frontend is React + React Flow,
-the desktop shell is **Electron**, JS tooling is **Bun**, and the analyzer
-is the same managed Roslyn helper run as a subprocess.
+## Requirements and development
 
-```
-apps/desktop            Electron desktop app (React 18 + reactflow 11 renderer,
-                        TypeScript main process in electron/)
-packages/roslyn-bridge  C# Roslyn analyzer (self-contained, no SDK at runtime)
-examples/OrderSystem    Sample .NET 8/10 project used to try the tool
-scripts/                Build tooling (helper bundles, local run)
-```
-
-This is a port of the Tauri (`../code-graph`) build to Electron + Bun:
-same React app, same examples, same Roslyn analyzer — only the desktop
-shell and backend changed (Rust/Tauri → TypeScript/Electron, npm → Bun).
-
-## Requirements
-
-| Tool | Needed for | Install |
-|---|---|---|
-| **Bun** ≥ 1.1 | JS deps, dev, packaging | https://bun.sh |
-| **.NET SDK** 10 | Building the Roslyn helper **once** | https://dotnet.microsoft.com |
-| Node 18+ | Ships with Electron; no separate step | — |
-
-End users do **not** need .NET installed: the helper ships as
-self-contained bundles (one per OS) that embed the runtime, and the app
-picks the right one automatically.
-
-## Quick start
+- Bun for desktop dependencies and builds.
+- .NET **10 SDK** to build both analyzer variants. End users need a compatible
+  installed **.NET SDK 8+**; a runtime alone is insufficient. `global.json`, target
+  frameworks and workloads must also be supported by that installation.
+- Workers are published with `--self-contained false`: no runtime or SDK bundled.
+  SDK 8–9 selects net8/Roslyn 4.14; SDK 10+ selects net10/Roslyn 5.9.
 
 ```sh
-# One command: publish + stage RoslynBridge, bun install, launch dev.
-./scripts/run-local.sh
+./scripts/run-local.sh                         # build, stage, launch development
+./scripts/run-local.sh --rebuild-bridge --check-only
+./scripts/build-roslyn-bridge.sh osx-arm64     # publish both worker variants
+./scripts/collect-roslyn-bridge.sh osx-arm64   # stage both for packaging
 
-# Then in the app, open this path (or use Browse…):
-#   <repo>/examples/OrderSystem
+# From apps/desktop:
+bun install
+bun run build                                 # renderer type check + Vite
+bun run build:electron                        # main + DB worker + migrations
+bun run dev                                   # Vite; separate terminal: electron:dev
+bun run dist                                  # installer; stage workers first
 ```
 
-Expected smoke result for `examples/OrderSystem`: **9 methods, 7 edges**
-(see “Smoke oracle” below).
+`scripts/ensure-native-binding.sh` remains necessary: better-sqlite3 must match
+Electron's Node ABI. Local-run invokes it and verifies an in-memory DB before
+launching. Published worker bundles and local databases are gitignored.
 
-## How to run everything (step by step)
+## Architecture and indexing
+
+Electron lazily starts **one app-wide Roslyn child process** and owns its lifetime.
+Closing a project does not destroy the worker; quitting shuts it down gracefully,
+then kills it after five seconds if necessary. A crash retries the request once.
+Each request creates and disposes its own MSBuildWorkspace; no solution cache
+survives between requests.
+
+The analyzer discovers projects: an explicit `.sln` or `.csproj`, one top-level
+solution in a directory, or all recursive csproj files when there is no solution.
+Multiple top-level solutions require an explicit choice. All projects share one
+Roslyn Solution with project references, enabling cross-project edges. MSBuild
+evaluates dependencies/configuration; Roslyn resolves method symbols and calls.
+The indexing context is the first declared target framework, Debug, AnyCPU.
+
+Nodes represent explicit methods/constructors and a synthetic `Program.Main`
+entry point for top-level statements. `calls` edges are direct symbol bindings;
+`implements` edges bridge source interface methods to concrete source methods;
+`dispatches` edges connect MediatR `Send` calls to matching request handlers.
+The latter two are static runtime candidates, shown dashed and labelled, not an
+execution trace. Recognized typed/`typeof` Microsoft DI registrations narrow
+implementation candidates; without them (or with opaque factories), all source
+implementations remain possible. Inherited library methods stay excluded. Unknown
+request runtime types, reflection, arbitrary containers and open-generic handler
+construction are not guessed. MediatR pipeline behavior execution is not modeled.
+
+Every protocol request/event carries `"version": 1` (not the app version).
+The worker streams versioned NDJSON node/edge batches over stdout, receives index,
+cancel and shutdown commands over stdin, and uses stderr for diagnostics. Electron
+awaits SQLite batch acknowledgements to apply stdout backpressure. Stdout must
+contain protocol messages only.
+
+Electron's **in-memory** queue runs one request at a time, coalesces changes for
+600 ms, prioritizes the active tab, and ages waiting tabs to avoid starvation.
+Inactive open tabs still index. Existing `.cs` edits replace their owning projects
+and transitive dependents; adds/deletes and build configuration changes trigger
+a full index. Solutions with runtime contracts/dispatch refresh all scopes on
+edits, since implementation/registration changes can affect backwards dependencies
+and remove cached links. Full and incremental indexes first load existing dependencies. Missing package or restore-assets
+diagnostics trigger one `dotnet restore` round and a retry with a fresh workspace;
+prepared projects skip restore. Other loading failures do not trigger restore.
+Assets that load successfully but are silently stale do not trigger restore.
+Closing removes the watcher/queued work and cancels running work for that root.
+
+SQLite has only generic `projects`, `nodes`, `edges` application tables. Scope to
+revision metadata lives on projects. Batches stage invisibly; a successful, current
+request activates affected scopes atomically. Stale, cancelled and failed requests
+leave the last good graph untouched. Interrupted staging is cleaned at startup.
+All database operations run on a Node worker thread, not Electron's UI thread.
+
+Reopening loads cached roots immediately and requests a full background index to
+catch changes made while closed. First opens wait for an initial successful index.
+Source reads/writes are asynchronous; saves are serialized per file, carry a
+source-version token, and reject changes made since the editor loaded it. Repeated
+saves update the replacement span even before Roslyn has reindexed. Unsaved drafts
+survive background refreshes and tab switches; selecting another method or closing
+the tab asks before discarding them.
+
+## Graph and IPC
+
+Only root methods are loaded initially. Selecting a method queries its **complete
+recursive caller chain**, itself and immediate callees. A cycle-safe recursive
+SQLite CTE handles traversal in one query; there is no depth/node cap. The renderer
+never downloads the full project graph. Explorer classes load their methods only
+when expanded. Source search uses indexed method spans; completion suggests method
+names from SQLite, not semantic IntelliSense.
+
+All commands use `codegraph:`; renderer access is centralized in `src/api/client.ts`.
+
+| Commands | Why they exist |
+| --- | --- |
+| `list-projects`, `open-project`, `load-project` | Recents, open a path, reopen by app project ID; return cached roots where available. |
+| `refresh-project`, `close-project`, `delete-project` | Explicit full reindex, stop a root, delete its persisted registry and graph. |
+| `get-root-methods`, `get-focus-graph` | Root overview or the requested caller/callee graph slice. Replaces redundant get-method/get-callers/get-callees. |
+| `list-classes`, `list-class-methods`, `search-symbols` | Lazy explorer and name filtering without transferring the full graph. |
+| `complete-method-name` | Prefix suggestions while typing in Monaco. |
+| `get-method-source`, `save-method-source`, `search-methods` | Live editor reads/saves and indexed source search. |
+| `set-active-project` | Queue priority; it does not pause inactive roots. |
+| `pick-path`, `open-external`, `app-version` | Native dialog, external links and app metadata. |
+
+Events: `project-load-progress` streams opening logs; `project-index-status` reports
+queued/indexing/ready/error and successful revisions. Revisions invalidate focus,
+explorer and search results, including on inactive tabs.
+
+## Configuration and trust
+
+`CODEGRAPH_ROSLYN_BRIDGE` optionally points at a custom **protocol-v1** executable
+(development/testing); an invalid override produces an error. Otherwise resolution
+is the Electron-supplied resource directory at `roslyn-bridge/<net8.0|net10.0>/`,
+then the exact development RID publish directory. `CODEGRAPH_DOTNET` optionally
+selects the dotnet command; normal SDK and common GUI-install locations are checked.
+
+Open only trusted repositories: MSBuild evaluation, restore and project tooling
+can run repository-controlled build logic. This is not a sandboxed code viewer.
+
+## Verification
 
 ```sh
-# 1. Build the C# helper as a self-contained bundle for your OS. Requires
-#    the .NET SDK once. (RIDs: osx-arm64, osx-x64, win-x64, win-arm64,
-#    linux-x64, linux-arm64.)
-./scripts/build-roslyn-bridge.sh osx-arm64
-#    Repeat for any other OS you want a bundle for, e.g.:
-#    ./scripts/build-roslyn-bridge.sh win-x64
-#    ./scripts/build-roslyn-bridge.sh linux-x64
-
-# 2. Stage the bundle into the Electron app so it ships inside the
-#    installer (electron-builder `extraResources`). Or just use
-#    ./scripts/run-local.sh, which does steps 1–4 for you.
-./scripts/collect-roslyn-bridge.sh osx-arm64
-
-# 3. Install renderer + Electron deps (Bun)
-(cd apps/desktop && bun install)
-
-# 4a. Dev: Vite dev server + Electron window
-(cd apps/desktop && bun run dev &)      # http://localhost:5173
-(cd apps/desktop && bun run build:electron) # compile electron/ -> dist-electron
-(cd apps/desktop && bunx electron . --dev)  # opens the window
-#    …or simply: ./scripts/run-local.sh (does all of the above)
-
-# 4b. Production build checks
-(cd apps/desktop && bun run build)          # tsc + vite -> dist/renderer
-(cd apps/desktop && bun run build:electron) # tsc -> dist-electron
-
-# 4c. Packaged installer (dmg/nsis/AppImage via electron-builder)
-(cd apps/desktop && bun run dist)
-#    Output lands in apps/desktop/release/
+# Repository root: build variants separately (also works without MSBuild node reuse).
+dotnet build packages/roslyn-bridge/RoslynBridge.csproj -f net8.0 --disable-build-servers
+dotnet build packages/roslyn-bridge/RoslynBridge.csproj -f net10.0 --disable-build-servers
+# apps/desktop:
+bun run test
+bun run db:check
 ```
 
-> Skip step 1 if a bundle already exists in
-> `packages/roslyn-bridge/bin/Release/net10.0/<rid>/publish/`.
-> A missing bundle surfaces a clear error at analyze time listing every
-> path searched — build it with step 1 or set `CODEGRAPH_ROSLYN_BRIDGE`
-> to a prebuilt executable (see below).
+Tests use Node's test runner under Electron for native SQLite compatibility. They
+exercise staging/rollback, scope replacement, recursive cycles/long chains, queue
+coalescing, stale requests, close/cancel/crash handling and real MSBuild/Roslyn
+indexing. MSBuild uses local named pipes; restrictive sandboxes must permit them.
+Runtime-connection tests cover startup spans, typed DI registrations, explicit
+interface implementations, MediatR response/void requests, registration changes,
+removed handlers, recursive SQLite traversal and inferred-edge presentation.
+`examples/OrderSystem` yields **9 nodes / 7 edges**. `examples/MultiProject` covers
+project references, duplicate signatures, multi-targeting and incremental changes.
 
-### `run-local.sh` options
-
-```
-./scripts/run-local.sh [--rid <rid>] [--rebuild-bridge] [--skip-install]
-                       [--build] [--check-only]
-```
-
-- `--rid` — override auto-detected .NET RID.
-- `--rebuild-bridge` — re-publish RoslynBridge even if a bundle exists.
-- `--skip-install` — skip `bun install`.
-- `--build` — package a distributable instead of launching dev.
-- `--check-only` — build renderer + electron main, don't launch.
-
-## Using the app
-
-1. **Open a project** — type a `.sln`, `.csproj`, or folder path, or click
-   **Browse…** (Electron native dialog).
-2. The backend discovers projects (parses `.sln`/`.csproj` as text — never
-   spawns `dotnet`), runs `RoslynBridge <csproj>` per project, merges the
-   graphs, and shows the call graph.
-3. **Graph** — click a method node to focus it: its caller chain (up to the
-   roots) + immediate callees stay visible, everything else dims.
-4. **Explorer (left)** — classes → methods; search filters both.
-5. **Editor (right)** — Monaco showing the selected method's source span;
-   edits auto-save (debounced) back to the `.cs` file.
-6. **Search palette** — `Cmd/Ctrl+Shift+F`, searches every method's source
-   span backend-side.
-7. **Tabs** — each opened project gets a tab; `Projects` tab lists recents
-   (persisted in SQLite at Electron `userData/codegraph.db`).
-8. File changes (`.cs`/`.csproj`/`.sln`) auto-refresh the open graph
-   (debounced, via `chokidar` in the main process).
-
-## Architecture
-
-```
-Renderer (React)                IPC (contextBridge)        Main (Node/Electron)
-src/components/*  ──┐           window.electronAPI         electron/main.ts
-src/graph/adapter  ─┤           invoke("codegraph:*")  →   electron/graphService.ts
-src/domain/method ──┘           on("project-load-progress" electron/analyzer.ts
-src/api/client.ts  ← ONLY file  on("project-files-changed") electron/bridge.ts
-  that touches IPC                                          electron/solutionLoader.ts
-                                                             electron/store.ts (SQLite via Drizzle)
-                                                             electron/db/ (schema, client, migrations)
-                                                              │
-RoslynBridge (C#/.NET, self-contained) ←── spawn ─────────────┘
-  prints one JSON doc {methods, edges} to stdout
-```
-
-Boundaries (same as the Tauri build):
-
-- **Roslyn never leaks.** The helper returns JSON only; the main process
-  converts DTOs → domain types in `electron/types.ts`.
-- **No SDK at runtime.** `solutionLoader.ts` parses `.sln`/`.csproj` as
-  text; the only child process is the self-contained `RoslynBridge`.
-- **React Flow never leaks** past `src/graph/adapter.ts`.
-- Stable string IDs (`csharp:<FQN-signature>`) identify methods everywhere.
-
-### IPC channels
-
-`codegraph:list-projects`, `open-project`, `load-project`,
-`refresh-project`, `close-project`, `delete-project`, `get-method`,
-`get-callers`, `get-callees`, `get-method-source`, `save-method-source`,
-`search-methods` — plus `pick-path`, `open-external`, `app-version`, and
-events `project-load-progress` / `project-files-changed`.
-
-## Configuration / env vars
-
-| Var | Purpose |
-|---|---|
-| `CODEGRAPH_ROSLYN_BRIDGE` | Explicit path to a `RoslynBridge` executable. Wins when it exists; a stale value is ignored (recorded in the error) and the search continues. |
-
-Helper search order: env override → `process.resourcesPath/roslyn-bridge`
-(packaged) → `apps/desktop/resources/roslyn-bridge` (dev) → dev-tree
-publish dir `packages/roslyn-bridge/bin/Release/net10.0/<rid>/publish/`.
-
-## Packaging
-
-`electron-builder.json` bundles `dist/renderer`, `dist-electron`, and
-`resources/roslyn-bridge` (via `extraResources`). The `--build` flow in
-`run-local.sh` publishes + stages the bridge first, so installers work
-with zero manual setup.
-
-Updates: the renderer checks the same `latest.json` GitHub endpoint and
-offers to open the releases page (no silent auto-install; `electron-updater`
-can be added later without touching components — only `src/updater/useUpdater.ts`).
-
-## Smoke oracle (`examples/OrderSystem`)
-
-9 methods, 7 edges:
-
-```
-nodes: Program.Main, OrderService..ctor(OrderRepository),
-       OrderService.GetOrder(int), OrderService.Print(Order),
-       OrderService.PrintFooter(), OrderRepository.FindById(int),
-       OrderRepository.FindById(int, bool),
-       OrderProcessor..ctor(OrderService), OrderProcessor.Process(int)
-
-edges: Main -> OrderProcessor..ctor
-       Main -> OrderService..ctor
-       Main -> OrderProcessor.Process(int)
-       GetOrder(int) -> OrderRepository.FindById(int)
-       Print(Order) -> PrintFooter()
-       Process(int) -> GetOrder(int)
-       Process(int) -> Print(Order)
-```
-
-BCL/synthetic targets (`Console.WriteLine`, `Dictionary.TryGetValue`, the
-implicit `Order` record ctor) are excluded. `FindById(int)` vs
-`FindById(int, bool)` are distinct nodes.
-
-## Port notes (Tauri → Electron + Bun)
-
-- Backend rewritten: Rust `GraphService`/`CSharpAnalyzer`/`Bridge`/`SolutionLoader`
-  → `electron/*.ts` (same stages, same progress events, same merge/error semantics).
-- Project registry: SQLite (`better-sqlite3` + Drizzle ORM,
-  `electron/db/` with versioned migrations in `electron/db/migrations/`).
-  The DB file is `userData/codegraph.db`. New tables go in
-  `electron/db/schema.ts` (`bun run db:generate` regenerates migrations).
-- IPC: `invoke("cmd", { args })` → `invoke("codegraph:cmd", {...})` via
-  `contextBridge`; events via `webContents.send` instead of Tauri emits.
-- File watching: `notify` crate → `chokidar` (same ignore rules: `.git`/`bin`/`obj`,
-  only `.cs`/`.csproj`/`.sln`/`.props`/`.targets` trigger refresh).
-- Package manager: `npm` → `bun`; `tauri dev/build` → `vite` + `electron .`
-  / `electron-builder`. Added native **Browse…** dialog (free in Electron).
-- Unchanged 1:1: `packages/roslyn-bridge` C# sources, `examples/OrderSystem`,
-  renderer domain (`method.ts`), graph adapter, and all graph/editor/explorer
-  components (only imports + Tauri event/updater shims changed).
+Implementation phases: worker packaging/protocol → MSBuild solution indexing →
+generic revision storage → Electron scheduler/IPC → lazy renderer queries → tests
+and documentation. See `electron/`, `packages/roslyn-bridge/`, `src/` and `tests/`.

@@ -2,6 +2,19 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "prepare-roslyn",
+      "type": "process",
+      "command": "node",
+      "args": ["${workspaceFolder}/scripts/prepare-roslyn-debug.cjs"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "silent"
+      },
+      "problemMatcher": "$msCompile"
+    },
+    {
       "label": "build-electron",
       "type": "shell",
       "command": "bun run build:electron",
@@ -49,7 +62,7 @@
     },
     {
       "label": "debug-setup",
-      "dependsOn": ["ensure-native", "build-electron", "vite-dev"],
+      "dependsOn": ["prepare-roslyn", "ensure-native", "build-electron", "vite-dev"],
       "dependsOrder": "sequence"
     }
   ]

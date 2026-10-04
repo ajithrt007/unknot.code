@@ -1,97 +1,55 @@
-import { useEffect, useMemo, useState } from "react";
-import { orderedClasses } from "../graph/adapter";
-import type { MethodGraph, MethodNode } from "../domain/method";
+import { useEffect, useState } from "react";
+import { backend } from "../api/client";
+import type { MethodNode } from "../domain/method";
 
-/**
- * Short label for a method row: `display_name` is "{Type}.{Name}({params})"
- * but the class header already shows the type, so drop that first segment.
- * The parameter list is kept so overloads stay distinguishable.
- */
-function shortMethodLabel(method: MethodNode): string {
-  const dot = method.display_name.indexOf(".");
-  return dot >= 0 ? method.display_name.slice(dot + 1) : method.display_name;
-}
-
-export function ClassExplorer({
-  graph,
-  selectedId,
-  onSelect,
-}: {
-  graph: MethodGraph;
-  selectedId: string | null;
-  onSelect: (id: string) => void;
+export function ClassExplorer({ projectId, revision, selectedId, onSelect }: {
+  projectId: string; revision: string; selectedId: string | null; onSelect: (id: string) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [classes, setClasses] = useState<{ id: string; name: string; count: number }[]>([]);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [methods, setMethods] = useState<Record<string, MethodNode[]>>({});
+  const [matches, setMatches] = useState<MethodNode[]>([]);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (!selectedId) return;
-    const selected = graph.methods[selectedId];
-    if (selected)
-      setExpanded((current) => new Set(current).add(selected.containing_type));
-  }, [graph, selectedId]);
-  const needle = query.trim().toLocaleLowerCase();
-  const classes = useMemo(
-    () =>
-      orderedClasses(graph).map((cls) => ({
-        ...cls,
-        methods: cls.methods.filter(
-          (method) =>
-            !needle ||
-            method.display_name.toLowerCase().includes(needle) ||
-            method.name.toLowerCase().includes(needle),
-        ),
-        classMatches: cls.displayName.toLowerCase().includes(needle),
-      })),
-    [graph, needle],
-  );
-  const visible = classes.filter(
-    (cls) => !needle || cls.classMatches || cls.methods.length,
-  );
-  return (
-    <aside className="class-explorer">
-      <div className="explorer-title">EXPLORER</div>
-      <input
-        className="explorer-search"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        placeholder="Search classes and methods"
-      />
-      <div className="class-tree">
-        {visible.map((cls) => {
-          const open = needle ? true : expanded.has(cls.id);
-          return (
-            <div key={cls.id} className="class-tree__class">
-              <button
-                className="class-tree__class-row"
-                onClick={() =>
-                  setExpanded((current) => {
-                    const next = new Set(current);
-                    next.has(cls.id) ? next.delete(cls.id) : next.add(cls.id);
-                    return next;
-                  })
-                }
-              >
-                <span className="class-tree__chevron">{open ? "⌄" : "›"}</span>
-                {cls.displayName}
-              </button>
-              {open &&
-                cls.methods.map((method) => (
-                  <button
-                    key={method.id}
-                    title={method.display_name}
-                    className={`class-tree__method ${selectedId === method.id ? "class-tree__method--selected" : ""}`}
-                    onClick={() => onSelect(method.id)}
-                  >
-                    {shortMethodLabel(method)}
-                  </button>
-                ))}
-            </div>
-          );
-        })}
-        {visible.length === 0 && (
-          <p className="explorer-empty">No matching names.</p>
-        )}
-      </div>
-    </aside>
-  );
+    let cancelled = false;
+    setMethods({}); setError(null);
+    void backend.listClasses(projectId).then(result => { if (!cancelled) setClasses(result); }).catch(error => { if (!cancelled) setError(String(error)); });
+    return () => { cancelled = true; };
+  }, [projectId, revision]);
+  useEffect(() => {
+    let cancelled = false;
+    // Only expanded classes fetch their declarations; no full graph transfer.
+    for (const id of expanded) {
+      void backend.listClassMethods(projectId, id).then(result => {
+        if (!cancelled) setMethods(current => ({ ...current, [id]: result }));
+      }).catch(error => { if (!cancelled) setError(String(error)); });
+    }
+    return () => { cancelled = true; };
+  }, [projectId, revision, expanded]);
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (!query.trim()) { setMatches([]); return; }
+      void backend.searchSymbols(projectId, query.trim()).then(result => { if (!cancelled) setMatches(result); }).catch(error => { if (!cancelled) setError(String(error)); });
+    }, 150);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [projectId, revision, query]);
+  const row = (method: MethodNode) => <button key={method.id} title={method.fully_qualified_name}
+    className={`class-tree__method ${selectedId === method.id ? "class-tree__method--selected" : ""}`}
+    onClick={() => onSelect(method.id)}>{method.display_name}</button>;
+  return <aside className="class-explorer">
+    <div className="explorer-title">EXPLORER</div>
+    <input className="explorer-search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search classes and methods" />
+    {error && <p className="explorer-empty">{error}</p>}
+    <div className="class-tree">
+      {query.trim() ? matches.map(row) : classes.map(cls => <div key={cls.id} className="class-tree__class">
+        <button className="class-tree__class-row" title={cls.id} onClick={() => setExpanded(current => {
+          const next = new Set(current); next.has(cls.id) ? next.delete(cls.id) : next.add(cls.id); return next;
+        })}><span className="class-tree__chevron">{expanded.has(cls.id) ? "⌄" : "›"}</span>{cls.name} ({cls.count})</button>
+        {expanded.has(cls.id) && (methods[cls.id] ? methods[cls.id].map(row) : <p className="explorer-empty">Loading…</p>)}
+      </div>)}
+      {query.trim() && !matches.length && <p className="explorer-empty">No matching names.</p>}
+    </div>
+  </aside>;
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Stage the self-contained RoslynBridge bundle for the current platform into
+# Stage both framework-dependent workers for the current platform into
 # the Electron app so it ships inside the installer (`extraResources` in
 # `electron-builder.json` picks up `apps/desktop/resources/`).
 #
@@ -21,23 +21,31 @@ if [[ -z "$rid" ]]; then
   echo "rid must be one of: osx-arm64 osx-x64 win-x64 win-arm64 linux-x64 linux-arm64" >&2
   exit 2
 fi
+case "$rid" in
+  osx-arm64|osx-x64|win-x64|win-arm64|linux-x64|linux-arm64) ;;
+  *) echo "unsupported rid: $rid" >&2; exit 2 ;;
+esac
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-publish_dir="$repo_root/packages/roslyn-bridge/bin/Release/net10.0/$rid/publish"
 dest_dir="$repo_root/apps/desktop/resources/roslyn-bridge"
 
-if [[ ! -d "$publish_dir" ]]; then
-  echo "RoslynBridge bundle missing at $publish_dir" >&2
-  echo "Publish it first: ./scripts/build-roslyn-bridge.sh $rid" >&2
-  exit 1
-fi
+for framework in net8.0 net10.0; do
+  publish_dir="$repo_root/packages/roslyn-bridge/bin/Release/$framework/$rid/publish"
+  if [[ ! -d "$publish_dir" ]]; then
+    echo "Worker missing at $publish_dir; run ./scripts/build-roslyn-bridge.sh $rid" >&2
+    exit 1
+  fi
+done
 
 rm -rf "$dest_dir"
 mkdir -p "$dest_dir"
 # Trailing `/.` copies contents (including dotfiles) and preserves exec bits.
-cp -R "$publish_dir/." "$dest_dir/"
+for framework in net8.0 net10.0; do
+  mkdir -p "$dest_dir/$framework"
+  cp -R "$repo_root/packages/roslyn-bridge/bin/Release/$framework/$rid/publish/." "$dest_dir/$framework/"
+done
 # Drop debug symbols: not needed at runtime, keeps installers lean.
-rm -f "$dest_dir"/*.pdb
+find "$dest_dir" -name '*.pdb' -type f -delete
 
 echo "Staged RoslynBridge ($rid) into $dest_dir"
 ls "$dest_dir"

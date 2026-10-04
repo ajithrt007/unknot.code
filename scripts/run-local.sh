@@ -17,7 +17,7 @@
 #
 # Steps:
 #   1. Detect the .NET RID for this machine (override with --rid).
-#   2. Publish the self-contained RoslynBridge bundle (needs .NET SDK once;
+#   2. Publish framework-dependent RoslynBridge workers (needs .NET 10 SDK;
 #      skipped when the bundle already exists) and stage it into
 #      `apps/desktop/resources/` so dev + packaged app embed it.
 #   3. `bun install` in apps/desktop (skipped when node_modules exists).
@@ -87,7 +87,7 @@ need() {
 }
 
 need bun   "install Bun via https://bun.sh"
-need dotnet "install the .NET 10 SDK to build the analyzer helper once (only needed when the bundle is missing)"
+need dotnet "install the .NET SDK (10 to build both workers; 8+ to analyze supported projects)"
 
 # PIDs of processes from THIS checkout matching a fixed-string pattern
 # (used to clean up stale dev servers from previous runs). Prints nothing
@@ -98,10 +98,12 @@ pids_matching() {
 
 echo "==> CodeGraph local run (rid=$RID)"
 
-# 1. RoslynBridge self-contained bundle (embeds the .NET runtime, so the app
-#    runs without .NET installed; building it needs the .NET SDK once).
-bundle_exe="$repo_root/packages/roslyn-bridge/bin/Release/net10.0/$RID/publish/RoslynBridge"
-if [[ "$REBUILD_BRIDGE" -eq 1 || ! -x "$bundle_exe" ]]; then
+# 1. Framework-dependent workers. Runtime analysis also needs a .NET SDK.
+bridge_name="RoslynBridge"
+if [[ "$RID" == win-* ]]; then bridge_name="RoslynBridge.exe"; fi
+bundle_exe="$repo_root/packages/roslyn-bridge/bin/Release/net10.0/$RID/publish/$bridge_name"
+bundle_exe8="$repo_root/packages/roslyn-bridge/bin/Release/net8.0/$RID/publish/$bridge_name"
+if [[ "$REBUILD_BRIDGE" -eq 1 || ! -x "$bundle_exe" || ! -x "$bundle_exe8" ]]; then
   echo "==> Publishing RoslynBridge ($RID)..."
   "$repo_root/scripts/build-roslyn-bridge.sh" "$RID"
 else

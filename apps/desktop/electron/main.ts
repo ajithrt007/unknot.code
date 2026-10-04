@@ -6,6 +6,7 @@ import { GraphService } from "./graphService";
 let mainWindow: BrowserWindow | null = null;
 const isDev = process.argv.includes("--dev");
 const service = new GraphService();
+let ipcRegistered = false;
 
 function resourceDirs(): string[] {
   if (!app.isPackaged) {
@@ -19,12 +20,15 @@ function resourceDirs(): string[] {
 }
 
 function createWindow(): void {
+  const icon = path.join(app.getAppPath(), app.isPackaged ? "dist/renderer/icon.png" : "public/icon.png");
+  if (process.platform === "darwin") app.dock?.setIcon(icon);
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
     minWidth: 800,
     minHeight: 600,
     title: "CodeGraph",
+    icon,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -32,11 +36,14 @@ function createWindow(): void {
     },
   });
 
-  service.onFilesChanged = (projectId: string) => {
-    mainWindow?.webContents.send("project-files-changed", projectId);
+  service.onIndexStatus = (status) => {
+    mainWindow?.webContents.send("project-index-status", status);
   };
 
-  registerIpc(mainWindow, service);
+  if (!ipcRegistered) {
+    registerIpc(mainWindow, service);
+    ipcRegistered = true;
+  }
 
   if (isDev) {
     void mainWindow.loadURL("http://localhost:5173");
@@ -51,9 +58,9 @@ function createWindow(): void {
   });
 }
 
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
   // SQLite database (codegraph.db) lives in userData (see db/client.ts).
-  service.init(app.getPath("userData"), resourceDirs());
+  await service.init(app.getPath("userData"), resourceDirs());
   createWindow();
 
   app.on("activate", () => {
@@ -65,6 +72,10 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
-app.on("before-quit", () => {
-  service.dispose();
+let quitting = false;
+app.on("before-quit", (event) => {
+  if (quitting) return;
+  event.preventDefault();
+  quitting = true;
+  void service.dispose().catch(console.error).finally(() => app.quit());
 });

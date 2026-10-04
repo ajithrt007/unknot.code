@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFrameworks>net10.0;net8.0</TargetFrameworks></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../B/B.csproj" /></ItemGroup>
+</Project>

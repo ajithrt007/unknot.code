@@ -8,6 +8,16 @@ release/
 *.log
 .DS_Store
 
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# IDE-local state
+.vs/
+*.user
+*.suo
+
 # Local SQLite databases (userData copy lives outside the repo; these are
 # test/dev leftovers)
 *.db
@@ -18,11 +28,9 @@ release/
 *.sqlite-wal
 *.sqlite-shm
 
-# Staged self-contained RoslynBridge bundle (regenerated per build)
+# Staged framework-dependent RoslynBridge bundles (regenerated per build)
 /apps/desktop/resources/roslyn-bridge/
 
-# Published helper bundles (regenerated via scripts/build-roslyn-bridge.sh)
-/packages/roslyn-bridge/bin/
-/packages/roslyn-bridge/obj/
-/examples/OrderSystem/bin/
-/examples/OrderSystem/obj/
+# .NET build and publish outputs, including nested example projects
+**/bin/
+**/obj/

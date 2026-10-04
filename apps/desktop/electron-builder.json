@@ -20,13 +20,16 @@
     "node_modules/better-sqlite3/**/*"
   ],
   "mac": {
+    "icon": "build/icon.icns",
     "category": "public.app-category.developer-tools",
     "target": ["dmg", "zip"]
   },
   "win": {
+    "icon": "build/icon.ico",
     "target": ["nsis", "portable"]
   },
   "linux": {
+    "icon": "build/icon.png",
     "category": "Development",
     "target": ["AppImage", "deb"]
   }

@@ -1,158 +1,131 @@
-// RoslynBridge helper resolution + spawning.
-// TypeScript port of `packages/roslyn-sys/src/bridge.rs`.
-//
-// Resolution order:
-//   1. `CODEGRAPH_ROSLYN_BRIDGE` env var (when it points at an existing file;
-//      a stale value is recorded and the search continues).
-//   2. `<resource-dir>/roslyn-bridge/RoslynBridge[.exe]` — the staged
-//      resource directory supplied by Electron.
-//   3. Dev-tree publish dir:
-//      `packages/roslyn-bridge/bin/Release/net10.0/<rid>/publish/`.
-
-import { execFile } from "node:child_process";
+// One framework-dependent analyzer process for the app; no per-project spawn.
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { promisify } from "node:util";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { IndexEvent, IndexRequest } from "./workerProtocol";
 
+const execute = promisify(execFile);
+export class WorkerCrashError extends Error {}
 export function currentRid(): string {
-  const platform = os.platform();
-  const arch = os.arch();
-  if (platform === "darwin") return arch === "arm64" ? "osx-arm64" : "osx-x64";
-  if (platform === "win32") return arch === "arm64" ? "win-arm64" : "win-x64";
-  if (platform === "linux") return arch === "arm64" ? "linux-arm64" : "linux-x64";
-  throw new Error(`unsupported platform: ${platform}/${arch}`);
+  const platforms: Record<string, string> = { darwin: "osx", win32: "win", linux: "linux" };
+  if (!platforms[os.platform()] || !["arm64", "x64"].includes(os.arch())) throw new Error("Unsupported analyzer platform");
+  return `${platforms[os.platform()]}-${os.arch()}`;
+}
+export function exeName(): string { return `RoslynBridge${os.platform() === "win32" ? ".exe" : ""}`; }
+function isFile(file: string): boolean { try { return fs.statSync(file).isFile(); } catch { return false; } }
+export function locateHelper(resourceDirs: string[], framework: string): string {
+  const override = process.env.CODEGRAPH_ROSLYN_BRIDGE;
+  if (override) {
+    if (!isFile(override)) throw new Error(`CODEGRAPH_ROSLYN_BRIDGE is not a file: ${override}`);
+    return override;
+  }
+  const candidates = [...new Set(resourceDirs)].map(dir => path.join(dir, "roslyn-bridge", framework, exeName()));
+  candidates.push(path.resolve(__dirname, "../../../packages/roslyn-bridge/bin/Release", framework, currentRid(), "publish", exeName()));
+  const helper = candidates.find(isFile);
+  if (!helper) throw new Error(`Analyzer ${framework}/${currentRid()} is missing. Run ./scripts/build-roslyn-bridge.sh ${currentRid()} and ./scripts/collect-roslyn-bridge.sh ${currentRid()}.`);
+  return helper;
 }
 
-export function exeName(): string {
-  return `RoslynBridge${os.platform() === "win32" ? ".exe" : ""}`;
-}
-
-/** Repo root relative to this file in dev (`apps/desktop/electron` -> root). */
-function devRepoRoot(): string {
-  // dist-electron/main.js in prod has no repo; electron/main.ts in dev does.
-  // Walk up from here: electron/ -> desktop/ -> apps/ -> root.
-  return path.resolve(__dirname, "..", "..", "..");
-}
-
-function devBundlePath(): string {
-  return path.join(
-    devRepoRoot(),
-    "packages",
-    "roslyn-bridge",
-    "bin",
-    "Release",
-    "net10.0",
-    currentRid(),
-    "publish",
-    exeName(),
-  );
-}
-
-export interface HelperResolution {
-  helper: string;
-  searched: string[];
-  notes: string[];
-}
-
-function resourceCandidates(resourceDirs: string[]): string[] {
-  return [...new Set(resourceDirs.map((dir) => path.resolve(dir)))].map((dir) =>
-    path.join(dir, "roslyn-bridge", exeName()),
-  );
-}
-
-export function locateHelper(resourceDirs: string[] = []): HelperResolution {
-  const notes: string[] = [];
-  const searched: string[] = [];
-
-  const envOverride = process.env.CODEGRAPH_ROSLYN_BRIDGE;
-  if (envOverride) {
+async function installedSdk(): Promise<{ command: string; framework: string; root: string }> {
+  const commands = [process.env.CODEGRAPH_DOTNET, "dotnet", "/usr/local/share/dotnet/dotnet", "/usr/share/dotnet/dotnet"].filter(Boolean) as string[];
+  for (const command of commands) {
     try {
-      if (fs.statSync(envOverride).isFile()) {
-        ensureExecutable(envOverride);
-        return { helper: envOverride, searched, notes };
-      }
-    } catch {
-      // fall through
-    }
-    notes.push(
-      `CODEGRAPH_ROSLYN_BRIDGE=${envOverride} is not a file; continuing search`,
-    );
+      const { stdout } = await execute(command, ["--list-sdks"], { timeout: 15000, windowsHide: true });
+      const sdks = stdout.split(/\r?\n/).map(line => /^(\d+)\.(\d+)\.(\d+)[^ ]* \[(.+)\]$/.exec(line)).filter(Boolean) as RegExpExecArray[];
+      sdks.sort((a, b) => Number(b[1]) - Number(a[1]) || Number(b[2]) - Number(a[2]) || Number(b[3]) - Number(a[3]));
+      if (sdks[0] && Number(sdks[0][1]) >= 8) return { command, framework: Number(sdks[0][1]) >= 10 ? "net10.0" : "net8.0", root: path.dirname(sdks[0][4]) };
+    } catch { /* Try the standard installation locations for GUI launches. */ }
   }
-
-  for (const candidate of resourceCandidates(resourceDirs)) {
-    if (isFile(candidate)) {
-      ensureExecutable(candidate);
-      return { helper: candidate, searched, notes };
-    }
-    searched.push(candidate);
-  }
-
-  const dev = devBundlePath();
-  if (isFile(dev)) {
-    ensureExecutable(dev);
-    return { helper: dev, searched, notes };
-  }
-  searched.push(dev);
-
-  const report = [
-    `no RoslynBridge bundle for ${currentRid()}`,
-    ...notes.map((n) => `  note: ${n}`),
-    "; searched:",
-    ...searched.map((s) => `  - ${s}`),
-    "Build one with ./scripts/build-roslyn-bridge.sh <rid> (needs the .NET SDK once),",
-    "or point CODEGRAPH_ROSLYN_BRIDGE at a prebuilt RoslynBridge executable.",
-  ].join("\n");
-  throw new Error(report);
+  throw new Error("Install the .NET SDK (8 or newer), not just the runtime. Then reopen the project. Check global.json if it requires a specific SDK.");
 }
 
-function isFile(p: string): boolean {
-  try {
-    return fs.statSync(p).isFile();
-  } catch {
-    return false;
+export class RoslynWorker {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private starting: Promise<void> | null = null;
+  private active: { request: IndexRequest; event: (event: IndexEvent) => Promise<void>; resolve: () => void; reject: (error: Error) => void } | null = null;
+  private stopping = false;
+  constructor(private resourceDirs: string[]) {}
+  private async start(): Promise<void> {
+    if (this.child) return;
+    if (this.starting) return this.starting;
+    this.starting = this.launch();
+    try { await this.starting; } finally { this.starting = null; }
   }
-}
-
-function ensureExecutable(p: string): void {
-  if (os.platform() === "win32") return;
-  try {
-    const st = fs.statSync(p);
-    if ((st.mode & 0o111) === 0) {
-      fs.chmodSync(p, st.mode | 0o755);
-    }
-  } catch {
-    // best effort
-  }
-}
-
-/** Spawn the helper for one .csproj without blocking Electron's main thread. */
-export function analyzeToJson(helper: string, csproj: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      helper,
-      [csproj],
-      {
-        encoding: "utf8",
-        maxBuffer: 256 * 1024 * 1024,
-        windowsHide: true,
-      },
-      (error, stdout, stderr) => {
-        if (error) {
-          const status = typeof error.code === "number" ? error.code : "?";
-          reject(
-            new Error(
-              `RoslynBridge exited with ${status}:\n${stdout}\n${stderr || error.message}`,
-            ),
-          );
-          return;
+  private async launch(): Promise<void> {
+    const sdk = await installedSdk();
+    const helper = locateHelper(this.resourceDirs, sdk.framework);
+    const child = spawn(helper, [], { windowsHide: true, env: { ...process.env, DOTNET_ROOT: sdk.root,
+      PATH: `${sdk.root}${path.delimiter}${process.env.PATH ?? ""}` } });
+    let stderr = "";
+    child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-8000); });
+    await new Promise<void>((resolve, reject) => {
+      let ready = false;
+      const timeout = setTimeout(() => { reject(new Error("Analyzer startup timed out")); child.kill(); }, 30000);
+      const failed = (error: Error) => {
+        clearTimeout(timeout);
+        const ownsActive = this.child === child;
+        if (ownsActive) this.child = null;
+        reject(error);
+        if (ownsActive) { this.active?.reject(error); this.active = null; }
+      };
+      child.on("error", failed);
+      child.on("exit", (code, signal) => failed(new WorkerCrashError(`Analyzer exited (${code ?? signal}). ${stderr}`)));
+      child.stdin.on("error", failed);
+      void (async () => {
+        let buffer = "";
+        child.stdout.setEncoding("utf8");
+        for await (const chunk of child.stdout) {
+          buffer += chunk;
+          let newline: number;
+          while ((newline = buffer.indexOf("\n")) >= 0) {
+            const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1);
+            if (Buffer.byteLength(line) > 2 * 1024 * 1024) throw new Error("Analyzer frame exceeds 2 MiB");
+            const event = JSON.parse(line) as IndexEvent;
+            if (event.version !== 1) throw new Error("Unsupported analyzer protocol");
+            if (!ready) {
+              if (event.type === "error") throw new Error(event.message);
+              if (event.type !== "ready") throw new Error("Analyzer did not send ready");
+              ready = true; this.child = child; clearTimeout(timeout); resolve(); continue;
+            }
+            if (!["index_started", "node_batch", "edge_batch", "progress", "index_complete", "error"].includes(event.type)) throw new Error("Unexpected analyzer event");
+            if (event.type === "error" && !event.request_id) throw new Error(event.message);
+            const active = this.active;
+            if (!active || !("request_id" in event) || event.request_id !== active.request.request_id) continue;
+            if (event.project_id !== active.request.project_id) throw new Error("Analyzer project mismatch");
+            await active.event(event); // Await DB acknowledgement: stdout backpressure.
+            if (event.type === "index_complete" || event.type === "error") {
+              this.active = null;
+              if (event.type === "error") active.reject(new Error(event.message)); else active.resolve();
+            }
+          }
+          if (Buffer.byteLength(buffer) > 2 * 1024 * 1024) throw new Error("Analyzer frame exceeds 2 MiB");
         }
-        const json = stdout.trim();
-        if (!json) {
-          reject(new Error("RoslynBridge returned no output"));
-          return;
-        }
-        resolve(json);
-      },
-    );
-  });
+      })().catch(error => { failed(error); child.kill(); });
+    });
+  }
+  async index(request: IndexRequest, event: (event: IndexEvent) => Promise<void>): Promise<void> {
+    if (this.stopping) throw new Error("Analyzer is shutting down");
+    await this.start();
+    if (this.active) throw new Error("Analyzer scheduler attempted parallel requests");
+    return new Promise((resolve, reject) => {
+      this.active = { request, event, resolve, reject };
+      this.send(request);
+    });
+  }
+  private send(command: unknown): void { this.child?.stdin.write(JSON.stringify(command) + "\n"); }
+  cancel(requestId: string): void { this.send({ version: 1, type: "cancel", request_id: requestId }); }
+  async close(): Promise<void> {
+    this.stopping = true;
+    if (this.starting) await this.starting.catch(() => undefined);
+    const child = this.child;
+    if (!child) return;
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(() => child.kill(), 5000);
+      child.once("exit", () => { clearTimeout(timer); resolve(); });
+      this.send({ version: 1, type: "shutdown" });
+      child.stdin.end();
+    });
+  }
 }

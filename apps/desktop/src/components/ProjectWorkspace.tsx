@@ -15,11 +15,15 @@ export function ProjectWorkspace({
   onSelect,
   onToggleEditor,
   onSave,
+  onDraft,
+  onReloadSource,
 }: {
   tab: ProjectTab;
   onSelect: (id: string | null) => void;
   onToggleEditor: () => void;
   onSave: (methodId: string, code: string) => Promise<void>;
+  onDraft: (methodId: string, code: string) => void;
+  onReloadSource: (methodId: string) => boolean;
 }) {
   const selected = tab.selectedId
     ? (tab.loaded.graph.methods[tab.selectedId] ?? null)
@@ -76,12 +80,14 @@ export function ProjectWorkspace({
       {searchOpen && (
         <SearchPalette
           projectId={tab.loaded.project_id}
+          revision={tab.loaded.revision}
           onPick={handleSearchPick}
           onClose={() => setSearchOpen(false)}
         />
       )}
       <ClassExplorer
-        graph={tab.loaded.graph}
+        projectId={tab.id}
+        revision={tab.loaded.revision}
         selectedId={tab.selectedId}
         onSelect={handleSelect}
       />
@@ -102,7 +108,10 @@ export function ProjectWorkspace({
         <MethodEditor
           method={selected}
           source={tab.source}
-          methods={Object.values(tab.loaded.graph.methods)}
+          projectId={tab.id}
+          draft={tab.draft}
+          onDraft={(code) => onDraft(selected!.id, code)}
+          onReload={() => onReloadSource(selected!.id)}
           onSave={(code) => onSave(selected!.id, code)}
         />
       )}

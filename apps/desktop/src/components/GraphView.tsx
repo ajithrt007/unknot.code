@@ -4,7 +4,7 @@
 //
 // The rendered graph is focus-driven: only the focused node's context
 // (caller chain up to the roots + focus + immediate callees) is shown,
-// derived via `graphOps.subgraphForFocus`. Every selection path
+// queried from SQLite. Every selection path
 // (explorer, search, graph click, tab restore) funnels through
 // `selectedId`, so all of them share this behavior.
 
@@ -27,7 +27,7 @@ import {
   type RFCallEdge,
   type RFMethodNode,
 } from "../graph/adapter";
-import { graphOps, type MethodGraph } from "../domain/method";
+import type { MethodGraph } from "../domain/method";
 import { MethodNode } from "./MethodNode";
 
 const nodeTypes = { method: MethodNode };
@@ -48,15 +48,8 @@ export function GraphView({
   onSelect,
   focusRequest,
 }: GraphViewProps) {
-  // With no selection (deselected canvas), only the root nodes show with
-  // no highlight. The workspace auto-selects the default focus on project
-  // load, so first paint already carries a selection.
-  // Focus subgraph: recalculated whenever the focus changes. Layout,
-  // edges, and highlight all derive from this, never from the full graph.
-  const visibleGraph = useMemo(
-    () => graphOps.subgraphForFocus(graph, selectedId),
-    [graph, selectedId],
-  );
+  // The backend returns roots or the complete requested focus slice.
+  const visibleGraph = graph;
 
   // Measured card sizes reported by React Flow after paint. Feeding them
   // back into the layout upgrades the text-based estimates to actual

@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 #
-# Publish the managed Roslyn helper as a self-contained bundle for a single
-# OS. The bundle embeds the .NET runtime, so end users of CodeGraph never
-# need a .NET SDK/runtime installed — the Electron main process simply
-# spawns the bundle's native executable for the current OS.
-#
-# Build-time requirement only: the .NET SDK (to publish the bundle).
+# Publish framework-dependent net8/net10 workers for one OS.
+# End users need an installed .NET SDK; no SDK/MSBuild/runtime is bundled.
+# Building both variants requires the .NET 10 SDK.
 #
 # Usage:
 #   ./scripts/build-roslyn-bridge.sh <rid>
@@ -16,7 +13,7 @@
 #   ./scripts/build-roslyn-bridge.sh osx-arm64
 #
 # The bundle is written to
-#   packages/roslyn-bridge/bin/Release/net10.0/<rid>/publish/
+#   packages/roslyn-bridge/bin/Release/{net8.0,net10.0}/<rid>/publish/
 set -euo pipefail
 
 rid="${1:-}"
@@ -25,11 +22,24 @@ if [[ -z "$rid" ]]; then
   echo "rid must be one of: osx-arm64 osx-x64 win-x64 win-arm64 linux-x64 linux-arm64" >&2
   exit 2
 fi
+case "$rid" in
+  osx-arm64|osx-x64|win-x64|win-arm64|linux-x64|linux-arm64) ;;
+  *) echo "unsupported rid: $rid" >&2; exit 2 ;;
+esac
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 helper_csproj="$repo_root/packages/roslyn-bridge/RoslynBridge.csproj"
 
-echo "Publishing RoslynBridge ($rid)..."
-dotnet publish "$helper_csproj" -c Release -r "$rid" --self-contained true -v minimal
+echo "Publishing framework-dependent RoslynBridge workers ($rid)..."
+publish_temp="$(mktemp -d)"
+trap 'rm -rf "$publish_temp"' EXIT
+for framework in net8.0 net10.0; do
+  # Publish fresh: reusing an old self-contained directory can leave runtime DLLs.
+  dotnet publish "$helper_csproj" -c Release -f "$framework" -r "$rid" --self-contained false --disable-build-servers -o "$publish_temp/$framework" -v minimal
+  publish_dir="$repo_root/packages/roslyn-bridge/bin/Release/$framework/$rid/publish"
+  rm -rf "$publish_dir"
+  mkdir -p "$(dirname "$publish_dir")"
+  mv "$publish_temp/$framework" "$publish_dir"
+done
 
-echo "Done. Bundle is in packages/roslyn-bridge/bin/Release/net10.0/$rid/publish/"
+echo "Done. Workers are in packages/roslyn-bridge/bin/Release/{net8.0,net10.0}/$rid/publish/"
