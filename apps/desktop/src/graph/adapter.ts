@@ -5,12 +5,15 @@
 // helpers exported here so the boundary stays clean.
 
 import type { CSSProperties } from "react";
-import { compareMethodOrder, graphOps } from "../domain/method";
+import { graphOps } from "../domain/method";
 import type { Edge, Node } from "reactflow";
 import type { MethodGraph, MethodNode } from "../domain/method";
+import { computeLayeredLayout, relationshipId, type GraphLayout, type NodeSize } from "./layout";
+export type { NodeSize } from "./layout";
 
 export interface MethodNodeData extends Record<string, unknown> {
   method: MethodNode;
+  classColor?: string;
   /**
    * Visual role used by `MethodNode.tsx` to style the node.
    * - `default`    : outside the selection's impact tree (dimmed on select)
@@ -38,12 +41,6 @@ const EDGE_STYLE: Record<NodeRole, CSSProperties> = {
   caller: { stroke: "var(--accent-caller)", strokeWidth: 2, opacity: 1 },
   callee: { stroke: "var(--accent-callee)", strokeWidth: 2, opacity: 1 },
 };
-
-// Gaps between adjacent columns/rows. These are pure spacing — column
-// offsets and row stacking below are derived from each node's own
-// width/height, never from a fixed width assumption.
-const TREE_H_GAP = 120;
-const TREE_V_GAP = 60;
 
 /** Opacity applied to nodes/edges outside the selection's impact tree. */
 export const DIMMED_NODE_OPACITY = 0.25;
@@ -151,16 +148,6 @@ function topologicalSort(depGraph: {
   return result;
 }
 
-function compareMethods(a: MethodNode, b: MethodNode): number {
-  return compareMethodOrder(a, b);
-}
-
-/** Rendered card size of one node, in canvas pixels. */
-export interface NodeSize {
-  width: number;
-  height: number;
-}
-
 /**
  * Pre-measurement size estimate derived from the node's own text content.
  * Used on first paint before React Flow reports measured card sizes, and
@@ -189,122 +176,6 @@ export function estimateNodeSize(method: MethodNode): NodeSize {
   return { width, height };
 }
 
-/**
- * Tree-style layout: depth = shortest call distance from the nearest entry
- * point (in-degree 0). Entry points sit at x=0 (left), downstream
- * dependencies to the right. Nodes sharing a depth are ordered
- * alphabetically by method name. Deliberately ignores containing_type so
- * methods of the same class can spread across levels.
- *
- * Positioning is size-aware: each column starts after the widest node of
- * the previous column plus `TREE_H_GAP`, and nodes stack vertically by
- * their own heights plus `TREE_V_GAP`. `sizes` carries React Flow's
- * measured card dimensions (refined after first paint); nodes missing
- * from it fall back to `estimateNodeSize`, which scales with the node's
- * own text length. Either way no fixed node width is assumed, so short
- * and very long method names cannot overlap.
- */
-function computeTreePositions(
-  graph: MethodGraph,
-  sizes?: Map<string, NodeSize>,
-): Map<string, { x: number; y: number }> {
-  const methods = Object.values(graph.methods);
-  const positions = new Map<string, { x: number; y: number }>();
-  if (methods.length === 0) return positions;
-
-  const outgoing = new Map<string, string[]>();
-  const inDegree = new Map<string, number>();
-  for (const m of methods) {
-    outgoing.set(m.id, []);
-    inDegree.set(m.id, 0);
-  }
-  for (const edge of graph.edges) {
-    if (!outgoing.has(edge.source) || !inDegree.has(edge.target)) continue;
-    outgoing.get(edge.source)!.push(edge.target);
-    inDegree.set(edge.target, (inDegree.get(edge.target) ?? 0) + 1);
-  }
-
-  const depth = new Map<string, number>();
-  const queue: string[] = [];
-  const seedRoots = methods
-    .filter((m) => (inDegree.get(m.id) ?? 0) === 0)
-    .sort(compareMethods);
-  // Fully-cyclic graph: seed from the alphabetically-first node so every
-  // node still gets a finite depth.
-  const seeds = seedRoots.length > 0 ? seedRoots : [...methods].sort(compareMethods).slice(0, 1);
-  for (const root of seeds) {
-    depth.set(root.id, 0);
-    queue.push(root.id);
-  }
-  while (queue.length) {
-    const id = queue.shift()!;
-    const nextDepth = depth.get(id)! + 1;
-    for (const target of outgoing.get(id) ?? []) {
-      if (depth.has(target)) continue;
-      depth.set(target, nextDepth);
-      queue.push(target);
-    }
-  }
-  // Disconnected cyclic components unreachable from the seeds form their
-  // own left-aligned trees.
-  let unvisited = methods.filter((m) => !depth.has(m.id)).sort(compareMethods);
-  while (unvisited.length > 0) {
-    const root = unvisited[0];
-    depth.set(root.id, 0);
-    queue.push(root.id);
-    while (queue.length) {
-      const id = queue.shift()!;
-      const nextDepth = depth.get(id)! + 1;
-      for (const target of outgoing.get(id) ?? []) {
-        if (depth.has(target)) continue;
-        depth.set(target, nextDepth);
-        queue.push(target);
-      }
-    }
-    unvisited = methods.filter((m) => !depth.has(m.id)).sort(compareMethods);
-  }
-
-  const levels = new Map<number, MethodNode[]>();
-  for (const m of methods) {
-    const d = depth.get(m.id) ?? 0;
-    const list = levels.get(d);
-    if (list) list.push(m);
-    else levels.set(d, [m]);
-  }
-  const sizeOf = (id: string): NodeSize => {
-    const measured = sizes?.get(id);
-    if (measured && measured.width > 0 && measured.height > 0) {
-      return measured;
-    }
-    const method = graph.methods[id];
-    return method ? estimateNodeSize(method) : { width: 160, height: 60 };
-  };
-  // Column offsets: each depth starts after the widest card of the
-  // previous depth, so a very long name widens its whole column.
-  const orderedDepths = [...levels.keys()].sort((a, b) => a - b);
-  const xOffset = new Map<number, number>();
-  let cursor = 0;
-  for (const d of orderedDepths) {
-    xOffset.set(d, cursor);
-    const widest = Math.max(
-      ...levels.get(d)!.map((m) => sizeOf(m.id).width),
-    );
-    cursor += widest + TREE_H_GAP;
-  }
-  for (const d of orderedDepths) {
-    const list = levels.get(d)!;
-    list.sort(compareMethods);
-    // Row stacking: each card starts after the previous card's own
-    // height, so tall (wrapped) cards cannot overlap the next row.
-    let yCursor = 0;
-    for (const method of list) {
-      positions.set(method.id, { x: xOffset.get(d) ?? 0, y: yCursor });
-      yCursor += sizeOf(method.id).height + TREE_V_GAP;
-    }
-  }
-  return positions;
-}
-
 /** Id of the top-left-most node (min x, then min y). */
 export function topLeftMostNodeId(nodes: RFMethodNode[]): string | null {
   let best: RFMethodNode | null = null;
@@ -329,45 +200,43 @@ export function orderedClasses(graph: MethodGraph): ClassTreeItem[] {
   );
 }
 
-/**
- * Build React Flow nodes from the domain graph using a tree-style layout:
- * - x = call depth (entry points left, downstream dependencies right),
- *   offset per column by that column's widest card
- * - y = alphabetical order of method name within the level, stacked by
- *   each card's own height
- * Methods of the same class are intentionally NOT pinned to one level.
- *
- * Pass React Flow's measured node sizes via `sizes` once available so the
- * layout refines from text-based estimates to actual rendered dimensions.
- */
+// A consistent type colour helps recognise classmates across different columns.
+function classColor(type: string): string {
+  let hash = 0;
+  for (const character of type) hash = (hash * 31 + character.charCodeAt(0)) | 0;
+  return `hsl(${((hash % 360) + 360) % 360}, 50%, 60%)`;
+}
+
+// Convert the computed layout into cards; measured sizes refine the first paint.
 export function toReactFlowNodes(
   graph: MethodGraph,
   sizes?: Map<string, NodeSize>,
+  layout?: GraphLayout,
 ): RFMethodNode[] {
-  const positions = computeTreePositions(graph, sizes);
+  const { positions } = layout ?? computeLayeredLayout(graph, id => sizes?.get(id) ?? estimateNodeSize(graph.methods[id]));
 
   return Object.values(graph.methods).map((method) => {
     return {
       id: method.id,
       type: "method",
       position: positions.get(method.id) ?? { x: 0, y: 0 },
-      data: { method, role: "default" },
+      data: { method, role: "default", classColor: classColor(method.containing_type) },
     };
   });
 }
 
-export function toReactFlowEdges(graph: MethodGraph): RFCallEdge[] {
+export function toReactFlowEdges(graph: MethodGraph, layout?: GraphLayout): RFCallEdge[] {
   return graph.edges.map((edge) => ({
-    id: JSON.stringify([edge.source, edge.target, edge.kind]),
+    id: relationshipId(edge.source, edge.target, edge.kind),
     source: edge.source,
     target: edge.target,
-    type: "smoothstep",
+    type: layout ? "layered" : "smoothstep",
     animated: false,
     style: { ...EDGE_STYLE.default, ...(edge.kind === "calls" ? {} : { strokeDasharray: "5 4" }) },
     label: edge.kind === "calls" ? undefined : edge.kind,
     labelStyle: { fill: "var(--fg-muted)", fontSize: 10 },
     labelBgStyle: { fill: "var(--bg)" },
-    data: { role: "default", kind: edge.kind },
+    data: { role: "default", kind: edge.kind, points: layout?.routes.get(relationshipId(edge.source, edge.target, edge.kind)) },
   }));
 }
 

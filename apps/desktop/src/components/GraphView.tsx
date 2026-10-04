@@ -23,14 +23,18 @@ import {
   toReactFlowEdges,
   toReactFlowNodes,
   topLeftMostNodeId,
+  estimateNodeSize,
   type NodeSize,
   type RFCallEdge,
   type RFMethodNode,
 } from "../graph/adapter";
 import type { MethodGraph } from "../domain/method";
 import { MethodNode } from "./MethodNode";
+import { LayeredEdge } from "./LayeredEdge";
+import { computeLayeredLayout, type GraphLayout } from "../graph/layout";
 
 const nodeTypes = { method: MethodNode };
+const edgeTypes = { layered: LayeredEdge };
 
 interface GraphViewProps {
   projectId: string;
@@ -60,13 +64,39 @@ export function GraphView({
   const measuredRef = useRef(measuredSizes);
   measuredRef.current = measuredSizes;
 
+  const layoutCache = useRef<{ projectId: string; key: string; selectedId: string | null; layout: GraphLayout } | null>(null);
+  const layout = useMemo(() => {
+    const sizeOf = (id: string) => measuredSizes.get(id) ?? estimateNodeSize(visibleGraph.methods[id]);
+    const key = JSON.stringify([
+      Object.keys(visibleGraph.methods).sort().map(id => [id, sizeOf(id)]),
+      visibleGraph.edges.map(e => [e.source, e.target, e.kind]).sort(),
+    ]);
+    const cached = layoutCache.current;
+    // Metadata refreshes with the same structure keep their exact positions.
+    if (cached?.projectId === projectId && cached.key === key) {
+      cached.selectedId = selectedId;
+      return cached.layout;
+    }
+    const previous = cached?.projectId === projectId ? cached.layout.positions : undefined;
+    const next = computeLayeredLayout(visibleGraph, sizeOf, previous);
+    // Keep the selected card under the same screen point during background updates.
+    const before = selectedId && cached?.selectedId === selectedId ? previous?.get(selectedId) : undefined;
+    const after = selectedId ? next.positions.get(selectedId) : undefined;
+    if (before && after) {
+      const dx = before.x - after.x; const dy = before.y - after.y;
+      for (const point of next.positions.values()) { point.x += dx; point.y += dy; }
+      for (const route of next.routes.values()) for (const point of route) { point.x += dx; point.y += dy; }
+    }
+    layoutCache.current = { projectId, key, selectedId, layout: next };
+    return next;
+  }, [visibleGraph, measuredSizes, projectId, selectedId]);
   const baseNodes = useMemo<RFMethodNode[]>(
-    () => toReactFlowNodes(visibleGraph, measuredSizes),
-    [visibleGraph, measuredSizes],
+    () => toReactFlowNodes(visibleGraph, measuredSizes, layout),
+    [visibleGraph, measuredSizes, layout],
   );
   const baseEdges = useMemo<RFCallEdge[]>(
-    () => toReactFlowEdges(visibleGraph),
-    [visibleGraph],
+    () => toReactFlowEdges(visibleGraph, layout),
+    [visibleGraph, layout],
   );
 
   const { nodes, edges } = useMemo(
@@ -119,10 +149,7 @@ export function GraphView({
 
   // Harvest measured card dimensions after paint and feed them back into
   // the layout. Converges: the re-layout pass reports the same sizes and
-  // stops. When sizes actually change, re-center the focused node because
-  // its position shifted under the viewport.
-  const selectedRef = useRef(selectedId);
-  selectedRef.current = selectedId;
+  // stops. The layout preserves the selected card while its sizes settle.
   useEffect(() => {
     if (!instance) return;
     const timer = window.setTimeout(() => {
@@ -141,12 +168,6 @@ export function GraphView({
       }
       if (!changed) return;
       setMeasuredSizes(next);
-      // Layout is about to shift: re-center the focused node on the next
-      // paint so it stays under the viewport.
-      const current = selectedRef.current;
-      if (current) {
-        window.setTimeout(() => focusNode(current), 60);
-      }
     }, 60);
     return () => window.clearTimeout(timer);
   }, [instance, baseNodes, focusNode]);
@@ -207,6 +228,7 @@ export function GraphView({
         nodes={nodes as Node[]}
         edges={edges as Edge[]}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         onInit={setInstance}
         onNodeClick={handleNodeClick}
         onPaneClick={handlePaneClick}

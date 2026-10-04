@@ -14,7 +14,9 @@ function load(relative, requireModule) {
   return exports;
 }
 const domain = load("domain/method.ts");
+const layout = load("graph/layout.ts");
 const { toReactFlowEdges, applySelection } = load("graph/adapter.ts", name => {
+  if (name === "./layout") return layout;
   assert.equal(name, "../domain/method"); return domain;
 });
 const graph = {

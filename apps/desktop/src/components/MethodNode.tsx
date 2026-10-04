@@ -20,7 +20,7 @@ function MethodNodeView({ data }: NodeProps<MethodNodeData>) {
         position={Position.Left}
         className="method-node__handle"
       />
-      <div className="method-node__type">{data.method.containing_type}</div>
+      <div className="method-node__type" style={{ borderLeft: `3px solid ${data.classColor}`, paddingLeft: 6 }}>{data.method.containing_type}</div>
       <div className="method-node__name">{data.method.display_name}</div>
       <Handle
         type="source"
