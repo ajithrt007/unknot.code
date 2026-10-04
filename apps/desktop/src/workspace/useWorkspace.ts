@@ -5,7 +5,7 @@ import { EditorDrafts } from "./editorDrafts";
 
 export interface ProjectTab {
   id: string; title: string; loaded: LoadedGraph; selectedId: string | null;
-  source: MethodSource | null; rightOpen: boolean; loading: boolean; error: string | null;
+  source: MethodSource | null; loading: boolean; error: string | null;
   draft: string | null;
 }
 export interface OpenLogLine { time: string; text: string }
@@ -106,7 +106,7 @@ export function useWorkspace() {
       const existing = current.find(tab => tab.id === loaded.project_id);
       if (existing) return current;
       const title = loaded.source_path.split(/[\\/]/).pop()?.replace(/\.(sln|csproj)$/i, "") || "Project";
-      return [...current, { id: loaded.project_id, title, loaded, selectedId: null, source: null, rightOpen: true,
+      return [...current, { id: loaded.project_id, title, loaded, selectedId: null, source: null,
         loading: ["queued", "indexing"].includes(loaded.status), error: loaded.error, draft: null }];
     });
     setActiveTab(loaded.project_id);
@@ -139,7 +139,6 @@ export function useWorkspace() {
     try { await backend.deleteProject(id); removeTab(id); remember(id, null); await reloadProjects(); }
     catch (error) { window.alert(message(error)); }
   }, [removeTab, reloadProjects]);
-  const toggleEditor = useCallback((id: string) => setTabs(current => current.map(tab => tab.id === id ? { ...tab, rightOpen: !tab.rightOpen } : tab)), []);
   const changeDraft = useCallback((projectId: string, methodId: string, code: string) => {
     const tab = tabsRef.current.find(tab => tab.id === projectId);
     if (tab?.selectedId !== methodId || !tab.source) return;
@@ -176,5 +175,5 @@ export function useWorkspace() {
   }, []);
   const dismissOpenLog = useCallback(() => { setOpenLog([]); setOpenProgress(null); setOpenFailed(false); }, []);
   return { projects, tabs, activeTab, opening, openLog, openProgress, openFailed, setActiveTab,
-    openPath, openRecent, closeTab, deleteProject, dismissOpenLog, select, toggleEditor, saveSource, changeDraft, reloadSource };
+    openPath, openRecent, closeTab, deleteProject, dismissOpenLog, select, saveSource, changeDraft, reloadSource };
 }

@@ -454,25 +454,101 @@ button {
 }
 
 .project-workspace {
+    min-width: 0;
     min-height: 0;
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-rows: minmax(0, 1fr) 22px;
 }
 
-.class-explorer {
-    width: 270px;
+.workspace-panel {
     grid-row: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.workspace-panel[hidden] {
+    display: none;
+}
+
+.workspace-panel--explorer {
+    grid-column: 1;
+}
+
+.workspace-panel--editor {
+    grid-column: 5;
+}
+
+.panel-divider {
+    grid-row: 1;
+    cursor: col-resize;
+    touch-action: none;
+    background: var(--panel);
+}
+
+.panel-divider--explorer {
+    grid-column: 2;
+}
+
+.panel-divider--editor {
+    grid-column: 4;
+}
+
+.panel-divider:hover,
+.panel-divider:focus-visible,
+.panel-divider:active {
+    background: var(--accent);
+    outline: none;
+}
+
+.class-explorer {
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
     overflow: auto;
     background: var(--panel);
     border-right: 1px solid var(--border);
 }
 
 .explorer-title {
-    padding: 12px 12px 8px;
+    padding: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px;
     color: #bbb;
     font-size: 11px;
     letter-spacing: .4px;
+}
+
+.explorer-actions {
+    display: flex;
+    gap: 2px;
+}
+
+.explorer-actions button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 4px;
+    border: 0;
+    border-radius: 2px;
+    background: transparent;
+    cursor: pointer;
+}
+
+.explorer-actions button:hover:not(:disabled) {
+    background: var(--panel-hover);
+}
+
+.explorer-actions button:disabled {
+    opacity: .4;
+    cursor: default;
 }
 
 .explorer-search {
@@ -536,17 +612,25 @@ button {
     min-width: 0;
     min-height: 0;
     grid-row: 1;
+    grid-column: 3;
 }
 
 .method-editor {
-    width: min(42vw, 530px);
-    grid-row: 1;
-    min-width: 280px;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
     overflow: hidden;
     border-left: 1px solid var(--border);
     background: #1e1e1e;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 34px minmax(0, 1fr);
+}
+
+.editor-content {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
 }
 
 .editor-heading {
@@ -607,6 +691,10 @@ button {
 
 .bottom-bar button:hover {
     background: rgba(0, 0, 0, .18);
+}
+
+.bottom-bar button[aria-pressed="false"] {
+    opacity: .65;
 }
 
 .refresh-indicator,

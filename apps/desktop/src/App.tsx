@@ -2,9 +2,11 @@ import { ProjectsScreen } from "./components/ProjectsScreen";
 import { ProjectWorkspace } from "./components/ProjectWorkspace";
 import { TabStrip } from "./components/TabStrip";
 import { useWorkspace } from "./workspace/useWorkspace";
+import { usePanelLayout } from "./workspace/usePanelLayout";
 
 export default function App() {
   const workspace = useWorkspace();
+  const panels = usePanelLayout();
   const active = workspace.tabs.find((tab) => tab.id === workspace.activeTab);
   return (
     <div className="app">
@@ -28,9 +30,12 @@ export default function App() {
         />
       ) : active ? (
         <ProjectWorkspace
+          key={active.id}
           tab={active}
+          layout={panels.layout}
+          onTogglePanel={panels.togglePanel}
+          onResizePanel={panels.resizePanel}
           onSelect={(id) => workspace.select(active.id, id)}
-          onToggleEditor={() => workspace.toggleEditor(active.id)}
           onSave={(methodId, code) =>
             workspace.saveSource(active.id, methodId, code)
           }

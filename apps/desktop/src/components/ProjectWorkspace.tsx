@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { GraphView } from "./GraphView";
 import { ClassExplorer } from "./ClassExplorer";
 import { MethodEditor } from "./MethodEditor";
 import { SearchPalette } from "./SearchPalette";
+import { PanelDivider } from "./PanelDivider";
 import type { ProjectTab } from "../workspace/useWorkspace";
+import { dividerWidth, fitPanelWidths, panelResizeBounds, type Panel, type PanelLayout } from "../workspace/panelLayout";
 
 const searchShortcutLabel =
   typeof navigator !== "undefined" && /mac/i.test(navigator.platform)
@@ -12,15 +14,19 @@ const searchShortcutLabel =
 
 export function ProjectWorkspace({
   tab,
+  layout,
+  onTogglePanel,
+  onResizePanel,
   onSelect,
-  onToggleEditor,
   onSave,
   onDraft,
   onReloadSource,
 }: {
   tab: ProjectTab;
+  layout: PanelLayout;
+  onTogglePanel: (panel: Panel) => void;
+  onResizePanel: (panel: Panel, width: number) => void;
   onSelect: (id: string | null) => void;
-  onToggleEditor: () => void;
   onSave: (methodId: string, code: string) => Promise<void>;
   onDraft: (methodId: string, code: string) => void;
   onReloadSource: (methodId: string) => boolean;
@@ -29,6 +35,44 @@ export function ProjectWorkspace({
     ? (tab.loaded.graph.methods[tab.selectedId] ?? null)
     : null;
   const [searchOpen, setSearchOpen] = useState(false);
+  const container = useRef<HTMLElement>(null);
+  const [workspaceWidth, setWorkspaceWidth] = useState(0);
+  const [dragLayout, setDragLayout] = useState<PanelLayout | null>(null);
+  const displayedLayout = dragLayout ?? layout;
+  const widths = fitPanelWidths(displayedLayout, workspaceWidth);
+
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (!element) return;
+    setWorkspaceWidth(element.clientWidth);
+    const observer = new ResizeObserver(entries => setWorkspaceWidth(entries[0].contentRect.width));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const commitResize = (panel: Panel, width: number) => {
+    // At a constrained window size, pin the other visible panel to its rendered
+    // width so finishing a drag does not immediately redistribute both panels.
+    const other = panel === "explorer" ? "editor" : "explorer";
+    if (layout[`${other}Open`]) onResizePanel(other, widths[other]);
+    onResizePanel(panel, width);
+    setDragLayout(null);
+  };
+  const divider = (panel: Panel) => {
+    if (!layout[`${panel}Open`]) return null;
+    const bounds = panelResizeBounds(panel, displayedLayout, workspaceWidth);
+    return <PanelDivider
+      panel={panel}
+      width={widths[panel]}
+      {...bounds}
+      onResize={width => setDragLayout(current => ({
+        ...(current ?? { ...layout, explorerWidth: widths.explorer, editorWidth: widths.editor }),
+        [`${panel}Width`]: width,
+      }))}
+      onCommit={width => commitResize(panel, width)}
+      onCancel={() => setDragLayout(null)}
+    />;
+  };
   const [focusRequest, setFocusRequest] = useState<{
     id: string;
     nonce: number;
@@ -76,7 +120,9 @@ export function ProjectWorkspace({
   };
 
   return (
-    <section className="project-workspace">
+    <section className="project-workspace" ref={container} style={{
+      gridTemplateColumns: `${widths.explorer}px ${layout.explorerOpen ? dividerWidth : 0}px minmax(0, 1fr) ${layout.editorOpen ? dividerWidth : 0}px ${widths.editor}px`,
+    }}>
       {searchOpen && (
         <SearchPalette
           projectId={tab.loaded.project_id}
@@ -85,12 +131,15 @@ export function ProjectWorkspace({
           onClose={() => setSearchOpen(false)}
         />
       )}
-      <ClassExplorer
-        projectId={tab.id}
-        revision={tab.loaded.revision}
-        selectedId={tab.selectedId}
-        onSelect={handleSelect}
-      />
+      <div id="explorer-panel" className="workspace-panel workspace-panel--explorer" hidden={!layout.explorerOpen}>
+        <ClassExplorer
+          projectId={tab.id}
+          revision={tab.loaded.revision}
+          selectedId={tab.selectedId}
+          onSelect={handleSelect}
+        />
+      </div>
+      {divider("explorer")}
       <main className="project-workspace__graph">
         <GraphView
           projectId={tab.loaded.project_id}
@@ -104,7 +153,8 @@ export function ProjectWorkspace({
         )}
         {tab.error && <div className="workspace-error">{tab.error}</div>}
       </main>
-      {tab.rightOpen && (
+      {divider("editor")}
+      <div id="editor-panel" className="workspace-panel workspace-panel--editor" hidden={!layout.editorOpen}>
         <MethodEditor
           method={selected}
           source={tab.source}
@@ -114,8 +164,15 @@ export function ProjectWorkspace({
           onReload={() => onReloadSource(selected!.id)}
           onSave={(code) => onSave(selected!.id, code)}
         />
-      )}
+      </div>
       <footer className="bottom-bar">
+        <button
+          title={layout.explorerOpen ? "Hide explorer" : "Show explorer"}
+          aria-label="Toggle explorer"
+          aria-controls="explorer-panel"
+          aria-pressed={layout.explorerOpen}
+          onClick={() => onTogglePanel("explorer")}
+        >‹›</button>
         <span>{tab.title}</span>
         <button
           title={`Search methods (${searchShortcutLabel})`}
@@ -123,7 +180,13 @@ export function ProjectWorkspace({
         >
           Search {searchShortcutLabel}
         </button>
-        <button title="Toggle code editor" onClick={onToggleEditor}>
+        <button
+          title={layout.editorOpen ? "Hide code editor" : "Show code editor"}
+          aria-label="Toggle code editor"
+          aria-controls="editor-panel"
+          aria-pressed={layout.editorOpen}
+          onClick={() => onTogglePanel("editor")}
+        >
           ‹›
         </button>
       </footer>

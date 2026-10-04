@@ -1,5 +1,6 @@
 import Editor from "@monaco-editor/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { editor as MonacoEditor } from "monaco-editor";
 import type { MethodNode, MethodSource } from "../domain/method";
 import { backend } from "../api/client";
 
@@ -22,10 +23,25 @@ export function MethodEditor({
 }) {
   const saveTimer = useRef<number>();
   const provider = useRef<{ dispose(): void }>();
+  const content = useRef<HTMLDivElement>(null);
+  const editorInstance = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const projectRef = useRef(projectId); projectRef.current = projectId;
   const saveRef = useRef(onSave); saveRef.current = onSave;
   const savesInFlight = useRef(0);
   useEffect(() => () => provider.current?.dispose(), []);
+  useLayoutEffect(() => {
+    const element = content.current;
+    if (!element) return;
+    // Measure the constrained grid cell, not Monaco's content-sized DOM node.
+    // This rewraps lines on shrinking, window resizing, and reopening the panel.
+    const observer = new ResizeObserver(() => {
+      if (element.clientWidth > 0 && element.clientHeight > 0) {
+        editorInstance.current?.layout({ width: element.clientWidth, height: element.clientHeight });
+      }
+    });
+    observer.observe(element);
+    return () => { observer.disconnect(); editorInstance.current = null; };
+  }, []);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (draft === null || !method || !source) return;
@@ -58,57 +74,67 @@ export function MethodEditor({
           if (onReload()) window.clearTimeout(saveTimer.current);
         }} disabled={saving}>Reload source</button>}
       </div>
-      {method && source ? (
-        <Editor
-          height="100%"
-          language="csharp"
-          theme="vs-dark"
-          value={draft ?? source.code}
-          onChange={change}
-          onMount={(editor, monaco) => {
-            provider.current?.dispose();
-            provider.current = monaco.languages.registerCompletionItemProvider("csharp", {
-              async provideCompletionItems(model, position, _context, token) {
-                if (model !== editor.getModel()) return { suggestions: [] };
-                const word = model.getWordUntilPosition(position);
-                const range = {
-                  startLineNumber: position.lineNumber,
-                  endLineNumber: position.lineNumber,
-                  startColumn: word.startColumn,
-                  endColumn: word.endColumn,
-                };
-                const project = projectRef.current;
-                const methods = await backend.completeMethodName(project, word.word).catch(() => []);
-                if (token.isCancellationRequested || project !== projectRef.current) return { suggestions: [] };
-                return {
-                  suggestions: methods.map((candidate) => ({
-                    label: candidate.display_name,
-                    kind: monaco.languages.CompletionItemKind.Method,
-                    insertText: candidate.name,
-                    detail: candidate.fully_qualified_name,
-                    range,
-                  })),
-                };
-              },
-            });
-          }}
-          options={{
-            readOnly: false,
-            minimap: { enabled: false },
-            lineNumbers: (value) =>
-              String(Number(value) + source.start_line - 1),
-            scrollBeyondLastLine: false,
-            fontSize: 13,
-            padding: { top: 12 },
-            wordWrap: "on",
-            automaticLayout: true,
-          }}
-        />
-      ) : (
-        <div className="editor-empty">
-          Select a method in the graph or explorer to inspect and edit its code.
-        </div>
-      )}
+      <div className="editor-content" ref={content}>
+        {method && source ? (
+          <Editor
+            height="100%"
+            language="csharp"
+            theme="vs-dark"
+            value={draft ?? source.code}
+            onChange={change}
+            onMount={(editor, monaco) => {
+              editorInstance.current = editor;
+              editor.onDidDispose(() => {
+                if (editorInstance.current === editor) editorInstance.current = null;
+              });
+              const element = content.current;
+              if (element && element.clientWidth > 0 && element.clientHeight > 0) {
+                editor.layout({ width: element.clientWidth, height: element.clientHeight });
+              }
+              provider.current?.dispose();
+              provider.current = monaco.languages.registerCompletionItemProvider("csharp", {
+                async provideCompletionItems(model, position, _context, token) {
+                  if (model !== editor.getModel()) return { suggestions: [] };
+                  const word = model.getWordUntilPosition(position);
+                  const range = {
+                    startLineNumber: position.lineNumber,
+                    endLineNumber: position.lineNumber,
+                    startColumn: word.startColumn,
+                    endColumn: word.endColumn,
+                  };
+                  const project = projectRef.current;
+                  const methods = await backend.completeMethodName(project, word.word).catch(() => []);
+                  if (token.isCancellationRequested || project !== projectRef.current) return { suggestions: [] };
+                  return {
+                    suggestions: methods.map((candidate) => ({
+                      label: candidate.display_name,
+                      kind: monaco.languages.CompletionItemKind.Method,
+                      insertText: candidate.name,
+                      detail: candidate.fully_qualified_name,
+                      range,
+                    })),
+                  };
+                },
+              });
+            }}
+            options={{
+              readOnly: false,
+              minimap: { enabled: false },
+              lineNumbers: (value) =>
+                String(Number(value) + source.start_line - 1),
+              scrollBeyondLastLine: false,
+              fontSize: 13,
+              padding: { top: 12 },
+              wordWrap: "on",
+              automaticLayout: false,
+            }}
+          />
+        ) : (
+          <div className="editor-empty">
+            Select a method in the graph or explorer to inspect and edit its code.
+          </div>
+        )}
+      </div>
     </aside>
   );
 }
