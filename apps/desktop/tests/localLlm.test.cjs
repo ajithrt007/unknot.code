@@ -25,12 +25,12 @@ const arg = name => args[args.indexOf(name) + 1];
 const model = arg("-m");
 const config = () => JSON.parse(fs.readFileSync(model, "utf8"));
 const log = event => fs.appendFileSync(model + ".log", JSON.stringify(event) + "\\n");
-log({event:"spawn",args});
 let active = 0;
 const server = http.createServer(async (request, response) => {
   if(request.headers.authorization !== "Bearer " + arg("--api-key")) { response.writeHead(401).end(); return; }
   const cfg = config();
   if(request.url === "/health") {
+    log({event:"/health"});
     if(cfg.healthHang) return;
     response.writeHead(cfg.unready ? 503 : 200).end("{}"); return;
   }
@@ -52,8 +52,8 @@ const server = http.createServer(async (request, response) => {
     }, cfg.delay || 0);
   } else response.writeHead(404).end();
 });
-server.listen(Number(arg("--port")), arg("--host"));
-process.on("SIGTERM", () => { log({event:"terminate"}); if(!config().ignoreTerm) process.exit(0); });
+if(config().handleTerm !== false) process.on("SIGTERM", () => { log({event:"terminate"}); if(!config().ignoreTerm) process.exit(0); });
+server.listen(Number(arg("--port")), arg("--host"), () => log({event:"spawn",args}));
 `);
   const llm = new LocalLlm({ executable, argsPrefix: [script], model, ...options });
   llm.setEnabled(true);
@@ -150,12 +150,23 @@ test("startup failure, cancellation during startup, and shutdown while loading",
   assert.equal(timeout.error.code, "timeout");
   await f.set({ unready: false });
   assert.ok((await explain(f.llm, "ready")).lines);
-  const loading = await fixture(t, { healthHang: true }, { shutdownMs: 100 });
-  const request = explain(loading.llm, "closing");
-  await until(async () => (await loading.events()).length > 0);
-  await loading.llm.close();
-  assert.equal((await request).error.code, "cancelled");
-  assert.ok((await loading.events()).some(event => event.event === "terminate"));
+  for (const handleTerm of [true, false]) {
+    await t.test(`shutdown while loading with signal handler ${handleTerm ? "installed" : "absent"}`, async t => {
+      const loading = await fixture(t, { healthHang: true, handleTerm }, { shutdownMs: 100 });
+      const request = explain(loading.llm, "closing");
+      await until(async () => (await loading.events()).some(event => event.event === "/health"));
+      const child = loading.llm.child;
+      assert.ok(child);
+      await loading.llm.close();
+      assert.equal((await request).error.code, "cancelled");
+      // Windows terminates on SIGTERM without invoking a JavaScript handler;
+      // a busy POSIX child can also reach the force-kill deadline.
+      assert.equal(loading.llm.child, null);
+      assert.equal(child.killed, true);
+      assert.ok(child.exitCode !== null || child.signalCode !== null);
+      assert.equal((await loading.events()).some(event => event.event === "/completion"), false);
+    });
+  }
 });
 
 test("crash fails queued calls and next request restarts; hung generation times out", async t => {
