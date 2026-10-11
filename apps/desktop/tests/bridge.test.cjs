@@ -6,9 +6,8 @@ const path = require("node:path");
 const { RoslynWorker, WorkerCrashError } = require("../dist-electron/bridge.js");
 test("NDJSON client waits for batch handlers, recovers from child crash and closes", { timeout: 30000 }, async t => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-protocol-"));
-  const script = path.join(temp, "worker");
-  await fs.writeFile(script, `#!/usr/bin/env node
-const input = require("node:readline").createInterface({input:process.stdin});
+  const script = path.join(temp, "worker.cjs");
+  await fs.writeFile(script, `const input = require("node:readline").createInterface({input:process.stdin});
 const send = x => process.stdout.write(JSON.stringify({version:1,...x})+"\\n");
 send({type:"ready",sdk:"10.0",framework:"fake"});
 input.on("line",line=>{
@@ -21,7 +20,6 @@ input.on("line",line=>{
   send({...base,type:"index_complete",change_seq:r.change_seq,nodes:0,edges:0});
 });
 `);
-  await fs.chmod(script, 0o755);
   const previous = process.env.CODEGRAPH_ROSLYN_BRIDGE;
   process.env.CODEGRAPH_ROSLYN_BRIDGE = script;
   const client = new RoslynWorker([]);

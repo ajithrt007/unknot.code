@@ -51,6 +51,13 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 helper_csproj="$repo_root/packages/roslyn-bridge/RoslynBridge.csproj"
 frontend_dir="$repo_root/apps/desktop"
 
+# Checkout-local environment (ignored by Git), inherited by Electron.
+if [[ -f "$repo_root/.env.local" ]]; then
+  set -a
+  source "$repo_root/.env.local"
+  set +a
+fi
+
 detect_rid() {
   local os arch
   os="$(uname -s)"

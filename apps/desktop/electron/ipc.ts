@@ -1,12 +1,44 @@
 import { ipcMain, BrowserWindow, dialog, shell, app } from "electron";
 import { GraphService } from "./graphService";
-import { LoadProgress } from "./types";
+import { LocalLlm } from "./localLlm";
+import { AppSettingsStore } from "./appSettings";
+import { UpdateService } from "./updateService";
+import { ExplanationRequest, SelectionExplanationRequest, LoadProgress } from "./types";
 
 function emitProgress(window: BrowserWindow | null, p: LoadProgress): void {
   window?.webContents.send("project-load-progress", p);
 }
 
-export function registerIpc(mainWindow: BrowserWindow, service: GraphService): void {
+export function registerIpc(mainWindow: BrowserWindow, service: GraphService, llm: LocalLlm, settings: AppSettingsStore, updates: UpdateService): void {
+  ipcMain.handle("unknot-code:get-update-state", () => updates.get());
+  ipcMain.handle("unknot-code:check-updates", (_event, request?: { manual?: boolean }) => updates.check(request?.manual !== false));
+  ipcMain.handle("unknot-code:download-update", () => updates.download());
+  ipcMain.handle("unknot-code:install-update", () => updates.restart());
+  ipcMain.handle("unknot-code:get-settings", () => settings.get());
+  ipcMain.handle("unknot-code:set-ai-enabled", async (_event, request: { enabled: boolean }) => {
+    const next = await settings.setAIEnabled(request?.enabled);
+    llm.setEnabled(next.ai_features_enabled);
+    for (const window of BrowserWindow.getAllWindows()) window.webContents.send("unknot-code:settings-changed", next);
+    return next;
+  });
+  ipcMain.handle("unknot-code:llm-status", () => llm.status());
+  const owners = new Set<number>();
+  for (const [channel, selection] of [["unknot-code:explain-method", false], ["unknot-code:explain-selection", true]] as const) {
+    ipcMain.handle(channel, (event, request: ExplanationRequest | SelectionExplanationRequest) => {
+      if (!request || typeof request.request_id !== "string" || request.request_id.length > 200) throw new Error("Invalid explanation request");
+      if (selection && !("selection" in request)) throw new Error("Selection is required");
+      const owner = event.sender.id;
+      if (!owners.has(owner)) {
+        owners.add(owner);
+        event.sender.once("destroyed", () => { llm.cancelOwner(owner); owners.delete(owner); });
+      }
+      return llm.explain(owner, request.request_id, selection,
+        () => service.explanationContext(request), async () => { await service.explanationContext(request); });
+    });
+  }
+  ipcMain.handle("unknot-code:cancel-explanation", (event, request: { request_id: string }) => {
+    if (typeof request?.request_id === "string") llm.cancel(event.sender.id, request.request_id);
+  });
   ipcMain.handle("codegraph:list-projects", () => service.listProjects());
 
   ipcMain.handle(

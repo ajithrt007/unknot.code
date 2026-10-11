@@ -16,6 +16,7 @@ const searchShortcutLabel =
 
 export function ProjectWorkspace({
   tab,
+  aiEnabled,
   layout,
   onTogglePanel,
   onResizePanel,
@@ -25,6 +26,7 @@ export function ProjectWorkspace({
   onReloadSource,
 }: {
   tab: ProjectTab;
+  aiEnabled: boolean;
   layout: PanelLayout;
   onTogglePanel: (panel: Panel) => void;
   onResizePanel: (panel: Panel, width: number) => void;
@@ -150,9 +152,13 @@ export function ProjectWorkspace({
       {divider("editor")}
       <div id="editor-panel" className="workspace-panel workspace-panel--editor" hidden={!layout.editorOpen}>
         <MethodEditor
+          aiEnabled={aiEnabled}
           method={selected}
           source={tab.source}
           projectId={tab.id}
+          revision={tab.loaded.revision}
+          explanationReady={focusedId === tab.selectedId && !tab.loading}
+          visible={layout.editorOpen}
           draft={tab.draft}
           onDraft={(code) => onDraft(selected!.id, code)}
           onReload={() => onReloadSource(selected!.id)}

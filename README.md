@@ -97,7 +97,8 @@ never downloads the full project graph. Explorer classes load their methods only
 when expanded. Source search uses indexed method spans; completion suggests method
 names from SQLite, not semantic IntelliSense.
 
-All commands use `codegraph:`; renderer access is centralized in `src/api/client.ts`.
+Graph commands use `codegraph:`; experimental explanation commands use
+`unknot-code:`. Renderer access is centralized in `src/api/client.ts`.
 
 | Commands | Why they exist |
 | --- | --- |
@@ -149,3 +150,79 @@ project references, duplicate signatures, multi-targeting and incremental change
 Implementation phases: worker packaging/protocol → MSBuild solution indexing →
 generic revision storage → Electron scheduler/IPC → lazy renderer queries → tests
 and documentation. See `electron/`, `packages/roslyn-bridge/`, `src/` and `tests/`.
+
+## Experimental local explanations
+
+UnKnot Code can explain a selected method above its code and explain highlighted
+code in a tooltip after the selection remains unchanged for one second. This is
+an opt-in local experiment. In the fixed Settings tab, turn on **AI features**
+to enable method summaries and selection tooltips. It defaults to off and your
+choice is saved between launches. Turning it off hides explanations, cancels
+pending work, and prevents new model calls. An already-loaded model stays
+resident until app quit. Install `llama-server` from llama.cpp and download
+**Qwen2.5-Coder 0.5B Instruct Q4_K_M** (491 MB) separately:
+
+- [llama.cpp installation and server documentation](https://github.com/ggml-org/llama.cpp/tree/master/tools/server)
+- [Official Qwen GGUF model](https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/blob/main/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf)
+
+Use a current llama.cpp build supporting `/apply-template`, `/tokenize`, and
+`/completion` with native GBNF grammar constraints. Keep the executable and its required
+libraries together. On macOS, `brew install llama.cpp` supplies the runtime.
+Set both absolute paths in the environment **before launching UnKnot Code**:
+
+```sh
+export UNKNOT_CODE_LLAMA_SERVER="/absolute/path/to/llama-server"
+export UNKNOT_CODE_LLM_MODEL="/absolute/path/to/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"
+./scripts/run-local.sh
+```
+
+Neither variable configured hides the feature. Partial configuration or an
+inaccessible file displays a setup error. GUI launches must inherit these
+variables, or put the two assignments in the checkout root’s Git-ignored
+`.env.local`. Electron reads that file on startup for VS Code, Bun, and script
+launches; explicitly exported variables take precedence. Packaged apps read
+`.env.local` from their Electron userData directory instead. Existing Roslyn
+analyzer variables retain their names. Downloaded assets in `.local/llm/` are
+also ignored by Git. Restart Electron after changing configuration.
+
+The first explanation starts one app-owned loopback server. Its model remains
+loaded until the application quits (closing the window on macOS does not quit).
+Apple Silicon uses Metal; other platforms initially use CPU inference. Startup
+can take up to 60 seconds, and individual requests time out after 30 seconds.
+No source is sent to remote services and prompts are not logged or persisted.
+
+Method explanations include the method source and the complete focus graph.
+Selection explanations include the complete containing file. The 8K context
+budget includes instructions and output; oversized context is rejected rather
+than silently shortened. Explanations contain two short sentences, which may
+wrap visually in narrow panels. Changes to selection, source, or navigation
+cancel obsolete work; Escape dismisses a selection tooltip. Failed method
+requests can be retried with the “Retry explanation” button.
+
+The 0.5B model prioritizes footprint. Explanations can miss subtle control flow,
+side effects, or external-call behavior and require review against the source.
+Memory depends on context and the backend; a preliminary budget is about
+0.8–1.5 GB beyond Electron, **not a measured result**. To evaluate a real setup,
+record cold-start time, warm explanation time, and the llama-server process's
+peak memory while navigating `examples/OrderSystem`, then check its summaries
+against method bodies and selected branches/calls. Runtime/model assets are
+not included in installers or committed to the repository.
+
+A local Apple Silicon smoke run with llama.cpp v0.6.0 and this 0.5B model
+returned responses through both explanation paths, using roughly 728 MiB of
+server RSS after the requests. This is a single warm-cache sample, not peak
+memory or a performance guarantee. The model sometimes confused the highlighted
+statement with other file content or produced unhelpful sentences; valid JSON
+does not establish explanation accuracy.
+
+## CI, releases, and application updates
+
+GitHub Actions tests and packages macOS (Apple Silicon and Intel), Windows x64,
+and Linux x64. Version-tag pushes create a draft release after every platform
+succeeds. Installed apps support private GitHub update checks and downloads using
+a read-access token supplied separately by each installation; restarting installs
+a downloaded update. macOS automatic installation requires code signing.
+
+See [the release guide](docs/RELEASING.md) for version tags, signing secrets,
+artifact formats, token configuration, and publishing drafts. The first release
+with the native updater is `3.3.0`; development builds do not check the feed.

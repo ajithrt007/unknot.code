@@ -1,5 +1,7 @@
 import Editor from "@monaco-editor/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type * as Monaco from "monaco-editor";
+import { useExplanations } from "../explanations/useExplanations";
 import type { editor as MonacoEditor } from "monaco-editor";
 import type { MethodNode, MethodSource } from "../domain/method";
 import { ToolbarIcon } from "./ToolbarIcon";
@@ -7,16 +9,24 @@ import { backend } from "../api/client";
 
 export function MethodEditor({
   method,
+  aiEnabled,
   source,
   projectId,
+  revision,
+  explanationReady,
+  visible,
   onSave,
   draft,
   onDraft,
   onReload,
 }: {
   method: MethodNode | null;
+  aiEnabled: boolean;
   source: MethodSource | null;
   projectId: string;
+  revision: string;
+  explanationReady: boolean;
+  visible: boolean;
   onSave: (code: string) => Promise<void>;
   draft: string | null;
   onDraft: (code: string) => void;
@@ -45,6 +55,11 @@ export function MethodEditor({
   }, []);
   const [saving, setSaving] = useState(false);
   const [editorReady, setEditorReady] = useState(false);
+  const [explanationEditor, setExplanationEditor] = useState<MonacoEditor.IStandaloneCodeEditor | null>(null);
+  const [monacoApi, setMonacoApi] = useState<typeof Monaco | null>(null);
+  const explanation = useExplanations(method && source && explanationReady && draft === null ? {
+    project_id: projectId, id: method.id, revision, source_version: source.version,
+  } : null, explanationEditor, monacoApi, source?.start_line ?? 1, visible, aiEnabled);
   useEffect(() => {
     if (draft === null || !method || !source) return;
     const save = saveRef.current;
@@ -66,7 +81,7 @@ export function MethodEditor({
     if (code !== undefined && method) onDraft(code);
   };
   return (
-    <aside className="method-editor">
+    <aside className={`method-editor${explanation ? " method-editor--explanation" : ""}`}>
       <div className="editor-heading">
         <span>
           {method ? method.fully_qualified_name : "No method selected"}
@@ -88,6 +103,11 @@ export function MethodEditor({
           </button>
         </div>}
       </div>
+      {explanation && <div className="local-explanation-summary" aria-live="polite">
+        {explanation.lines ? explanation.lines.map((line, index) => <div key={index}>{line}</div>)
+          : <div className={explanation.error ? "local-explanation-error" : ""}>{explanation.error ?? "Explaining method locally…"}</div>}
+        {explanation.error && <button type="button" onClick={explanation.retry}>Retry explanation</button>}
+      </div>}
       <div className="editor-content" ref={content}>
         {method && source ? (
           <Editor
@@ -98,11 +118,14 @@ export function MethodEditor({
             onChange={change}
             onMount={(editor, monaco) => {
               editorInstance.current = editor;
+              setExplanationEditor(editor);
+              setMonacoApi(monaco);
               setEditorReady(true);
               editor.onDidDispose(() => {
                 if (editorInstance.current === editor) {
                   editorInstance.current = null;
                   setEditorReady(false);
+                  setExplanationEditor(null);
                 }
               });
               const element = content.current;

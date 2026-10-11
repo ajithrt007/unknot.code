@@ -1,8 +1,8 @@
 import { useUpdater } from "../updater/useUpdater";
 
 /**
- * Self-contained update UI: checks GitHub Releases on mount (silently —
- * availability only, never installs) and offers a manual re-check.
+ * Main-process update state: installed builds check/download in the background;
+ * installation requires the explicit Restart action.
  * Rendered inside the projects screen; unobtrusive by design.
  */
 export function UpdateSection() {
@@ -12,6 +12,7 @@ export function UpdateSection() {
     update,
     progress,
     error,
+    message,
     checkForUpdates,
     downloadAndInstall,
     restartNow,
@@ -20,7 +21,7 @@ export function UpdateSection() {
   return (
     <div className="update-section" aria-label="Application updates">
       <div className="update-section__row">
-        <span className="update-section__version">Version {appVersion}</span>
+        <span className="update-section__version">Version {appVersion || "…"}</span>
         {(status === "idle" || status === "up-to-date" || status === "error") && (
           <button
             type="button"
@@ -31,6 +32,8 @@ export function UpdateSection() {
           </button>
         )}
       </div>
+
+      {status === "disabled" && <p className="update-section__note">{message}</p>}
 
       {status === "checking" && (
         <p role="status" className="update-section__note">
@@ -81,9 +84,9 @@ export function UpdateSection() {
         </div>
       )}
 
-      {status === "installed" && (
+      {status === "downloaded" && (
         <div className="update-section__available">
-          <p role="status">Update installed.</p>
+          <p role="status">Update downloaded and ready to install.</p>
           <button
             type="button"
             className="update-section__button update-section__button--primary"

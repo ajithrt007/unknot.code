@@ -56,7 +56,10 @@ export class RoslynWorker {
   private async launch(): Promise<void> {
     const sdk = await installedSdk();
     const helper = locateHelper(this.resourceDirs, sdk.framework);
-    const child = spawn(helper, [], { windowsHide: true, env: { ...process.env, DOTNET_ROOT: sdk.root,
+    // Development protocol fixtures can be Node scripts on every platform.
+    const nodeScript = /\.cjs$/i.test(helper);
+    const child = spawn(nodeScript ? process.execPath : helper, nodeScript ? [helper] : [], { windowsHide: true, env: { ...process.env,
+      ...(nodeScript ? { ELECTRON_RUN_AS_NODE: "1" } : {}), DOTNET_ROOT: sdk.root,
       PATH: `${sdk.root}${path.delimiter}${process.env.PATH ?? ""}` } });
     let stderr = "";
     child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-8000); });

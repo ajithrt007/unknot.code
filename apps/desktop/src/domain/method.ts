@@ -111,3 +111,47 @@ export function compareMethodOrder(a: MethodNode, b: MethodNode): number {
     .localeCompare((b.display_name || "").toLowerCase());
   return byDisplay !== 0 ? byDisplay : a.id.localeCompare(b.id);
 }
+
+export interface ExplanationRequest {
+  request_id: string;
+  project_id: string;
+  id: string;
+  revision: string;
+  source_version: string;
+}
+
+/** One-based file coordinates, with an exclusive end column. */
+export interface ExplanationSelection {
+  start_line: number;
+  start_column: number;
+  end_line: number;
+  end_column: number;
+}
+
+export interface SelectionExplanationRequest extends ExplanationRequest {
+  selection: ExplanationSelection;
+}
+
+export type ExplanationErrorCode = "disabled" | "setup" | "stale" | "context_too_large" | "cancelled" | "timeout" | "runtime" | "invalid_output";
+export type ExplanationResult =
+  | { request_id: string; lines: [string, string] }
+  | { request_id: string; error: { code: ExplanationErrorCode; message: string } };
+export interface ExplanationStatus {
+  enabled: boolean;
+  error: string | null;
+}
+
+export interface AppSettings {
+  ai_features_enabled: boolean;
+}
+
+export type AppUpdateStatus = "disabled" | "idle" | "checking" | "up-to-date" | "available" | "downloading" | "downloaded" | "error";
+export interface AppUpdateState {
+  status: AppUpdateStatus;
+  app_version: string;
+  version?: string;
+  notes?: string;
+  progress?: number;
+  error?: string;
+  message?: string;
+}

@@ -5,7 +5,8 @@ import { createHash } from "node:crypto";
 import { GraphDatabase } from "./db/graphDatabase";
 import { RoslynWorker } from "./bridge";
 import { IndexScheduler, type IndexStatus } from "./indexScheduler";
-import type { LoadedGraph, LoadProgress, MethodSource } from "./types";
+import { ExplanationError, selectionText, type ExplanationContext } from "./explanationContext";
+import type { ExplanationRequest, SelectionExplanationRequest, LoadedGraph, LoadProgress, MethodSource } from "./types";
 
 export class GraphService {
   private database!: GraphDatabase;
@@ -117,6 +118,32 @@ export class GraphService {
       text: source, version, start: method.location.start_line - 1, end: method.location.end_line,
     });
     return { code: lines.slice(method.location.start_line - 1, method.location.end_line).join("\n"), start_line: method.location.start_line, version };
+  }
+  async explanationContext(request: ExplanationRequest | SelectionExplanationRequest): Promise<ExplanationContext> {
+    const stale = () => new ExplanationError("stale", "Source or graph changed. Reload the method before explaining it.");
+    if (!request || [request.request_id, request.project_id, request.id, request.revision, request.source_version].some(value => typeof value !== "string" || !value)) throw stale();
+    try {
+      this.requireOpen(request.project_id);
+      const before = await this.database.graph("state", request.project_id);
+      if (before.revision !== request.revision) throw stale();
+      const source = await this.methodSource(request.project_id, request.id);
+      if (source.version !== request.source_version) throw stale();
+      const graph = await this.focus(request.project_id, request.id);
+      const method = graph.methods[request.id];
+      if (!method) throw stale();
+      const file = await fs.readFile(method.file_path, "utf8");
+      if (this.sourceVersion(file) !== request.source_version) throw stale();
+      const after = await this.database.graph("state", request.project_id);
+      if (after.revision !== request.revision) throw stale();
+      this.requireOpen(request.project_id);
+      const selection = "selection" in request ? request.selection : undefined;
+      if ("selection" in request && (!selection || typeof selection !== "object")) throw stale();
+      return { graph, method: source.code, file, selection,
+        selected_text: selection ? selectionText(file, selection, method.location.start_line, method.location.end_line) : undefined };
+    } catch (error) {
+      if (error instanceof ExplanationError) throw error;
+      throw stale();
+    }
   }
   async saveMethodSource(projectId: string, id: string, code: string, version: string): Promise<MethodSource> {
     this.requireOpen(projectId);

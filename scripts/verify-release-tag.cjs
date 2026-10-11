@@ -1,0 +1,10 @@
+const { execFileSync } = require("node:child_process");
+const path = require("node:path");
+const root = path.resolve(__dirname, "..");
+const tag = process.argv[2];
+const version = require(path.join(root, "apps/desktop/package.json")).version;
+if (!/^v\d+\.\d+\.\d+$/.test(tag ?? "") || tag !== `v${version}`) throw new Error(`Release tag must equal v${version}. Bump apps/desktop/package.json before tagging.`);
+const tagged = execFileSync("git", ["rev-parse", `refs/tags/${tag}^{commit}`], { cwd: root, encoding: "utf8" }).trim();
+const current = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+if (tagged !== current) throw new Error("Release checkout does not match the requested tag.");
+console.log(`Verified ${tag}`);

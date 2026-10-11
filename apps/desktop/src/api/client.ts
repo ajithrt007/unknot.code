@@ -2,6 +2,12 @@
 // Electron main process (via the preload bridge).
 
 import type {
+  AppSettings,
+  AppUpdateState,
+  ExplanationRequest,
+  SelectionExplanationRequest,
+  ExplanationResult,
+  ExplanationStatus,
   LoadedGraph,
   MethodNode,
   MethodGraph,
@@ -27,6 +33,20 @@ async function invoke<T>(channel: string, args?: unknown): Promise<T> {
 }
 
 export const backend = {
+  getUpdateState: () => invoke<AppUpdateState>("unknot-code:get-update-state"),
+  checkUpdates: (manual = true) => invoke<AppUpdateState>("unknot-code:check-updates", { manual }),
+  downloadUpdate: () => invoke<AppUpdateState>("unknot-code:download-update"),
+  installUpdate: () => invoke<void>("unknot-code:install-update"),
+  onUpdateState: (listener: (state: AppUpdateState) => void) =>
+    window.electronAPI.on("unknot-code:update-state", payload => listener(payload as AppUpdateState)),
+  getSettings: () => invoke<AppSettings>("unknot-code:get-settings"),
+  setAIEnabled: (enabled: boolean) => invoke<AppSettings>("unknot-code:set-ai-enabled", { enabled }),
+  onSettingsChanged: (listener: (settings: AppSettings) => void) =>
+    window.electronAPI.on("unknot-code:settings-changed", payload => listener(payload as AppSettings)),
+  explanationStatus: () => invoke<ExplanationStatus>("unknot-code:llm-status"),
+  explainMethod: (request: ExplanationRequest) => invoke<ExplanationResult>("unknot-code:explain-method", request),
+  explainSelection: (request: SelectionExplanationRequest) => invoke<ExplanationResult>("unknot-code:explain-selection", request),
+  cancelExplanation: (requestId: string) => invoke<void>("unknot-code:cancel-explanation", { request_id: requestId }),
   listProjects: () =>
     invoke<ProjectSummary[]>("codegraph:list-projects"),
   openProject: (path: string) =>
