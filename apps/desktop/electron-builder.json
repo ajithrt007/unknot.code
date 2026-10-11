@@ -1,6 +1,6 @@
 {
-  "appId": "dev.codegraph.app",
-  "productName": "CodeGraph",
+  "appId": "code.unknot.app",
+  "productName": "UnKnot Code",
   "directories": {
     "output": "release"
   },

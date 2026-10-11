@@ -1,4 +1,4 @@
-# CodeGraph
+# UnKnot Code
 
 An Electron desktop app for exploring C# method calls. React/React Flow renders
 the graph, Roslyn analyzes symbols, and SQLite stores the indexed graph locally.

@@ -3,6 +3,8 @@ import * as path from "node:path";
 import { registerIpc } from "./ipc";
 import { GraphService } from "./graphService";
 
+app.setName("UnKnot Code");
+
 let mainWindow: BrowserWindow | null = null;
 const isDev = process.argv.includes("--dev");
 const service = new GraphService();
@@ -27,7 +29,7 @@ function createWindow(): void {
     height: 800,
     minWidth: 800,
     minHeight: 600,
-    title: "CodeGraph",
+    title: "UnKnot Code",
     icon,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Build everything and run CodeGraph locally (Electron + Bun).
+# Build everything and run UnKnot Code locally (Electron + Bun).
 #
 # Usage:
 #   ./scripts/run-local.sh [options]
@@ -96,7 +96,7 @@ pids_matching() {
   ps -eo pid=,args= 2>/dev/null | grep -F "$frontend_dir" | grep -F "$1" | grep -v grep | awk '{print $1}' || true
 }
 
-echo "==> CodeGraph local run (rid=$RID)"
+echo "==> UnKnot Code local run (rid=$RID)"
 
 # 1. Framework-dependent workers. Runtime analysis also needs a .NET SDK.
 bridge_name="RoslynBridge"
@@ -148,7 +148,7 @@ if [[ "$BUILD_MODE" -eq 1 ]]; then
   echo "==> Packaging distributable..."
   (cd "$frontend_dir" && bun run dist)
 else
-  echo "==> Starting CodeGraph (vite + electron dev)..."
+  echo "==> Starting UnKnot Code (vite + electron dev)..."
   echo "    When the app opens, analyze: $repo_root/examples/OrderSystem"
   echo "    (Tip: use Browse… or paste the path.)"
 

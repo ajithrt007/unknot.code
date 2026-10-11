@@ -1,9 +1,9 @@
 {
-  "name": "code-graph-desktop",
+  "name": "unknot-code-desktop",
   "private": true,
   "version": "3.2.0",
   "type": "module",
-  "description": "CodeGraph desktop app — React + React Flow frontend, Electron shell, Roslyn analyzer subprocess",
+  "description": "UnKnot Code desktop app — React + React Flow frontend, Electron shell, Roslyn analyzer subprocess",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",

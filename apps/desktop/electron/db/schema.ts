@@ -1,4 +1,4 @@
-// Drizzle models for the CodeGraph SQLite database (`codegraph.db`).
+// Drizzle models for the UnKnot Code SQLite database (`codegraph.db`).
 //
 // Add future tables (cached graphs, settings, …) here and regenerate
 // migrations with:

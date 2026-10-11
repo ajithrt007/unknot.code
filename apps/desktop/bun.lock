@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "code-graph-desktop",
+      "name": "unknot-code-desktop",
       "dependencies": {
         "@monaco-editor/react": "^4.7.0",
         "better-sqlite3": "12.11.1",
