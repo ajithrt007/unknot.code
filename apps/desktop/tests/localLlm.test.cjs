@@ -6,7 +6,8 @@ const path = require("node:path");
 const { LocalLlm } = require("../dist-electron/localLlm.js");
 const tick = () => new Promise(resolve => setTimeout(resolve, 15));
 async function until(predicate) {
-  for (let i = 0; i < 300; i++) { if (await predicate()) return; await tick(); }
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) { if (await predicate()) return; await tick(); }
   throw new Error("Timed out waiting for fake llama-server");
 }
 const context = name => ({ graph: { methods: {}, edges: [] }, method: `void ${name}() {}`, file: `class C { void ${name}() {} }` });
@@ -53,14 +54,15 @@ const server = http.createServer(async (request, response) => {
   } else response.writeHead(404).end();
 });
 if(config().handleTerm !== false) process.on("SIGTERM", () => { log({event:"terminate"}); if(!config().ignoreTerm) process.exit(0); });
-server.listen(Number(arg("--port")), arg("--host"), () => log({event:"spawn",args}));
+setTimeout(() => server.listen(Number(arg("--port")), arg("--host"), () => log({event:"spawn",args})), config().listenDelay || 0);
 `);
-  const llm = new LocalLlm({ executable, argsPrefix: [script], model, ...options });
+  const runtimeOptions = { executable, argsPrefix: [script], model, ...options };
+  const llm = new LocalLlm(runtimeOptions);
   llm.setEnabled(true);
   t.after(async () => { await llm.close(); await fs.rm(root, { recursive: true, force: true }); });
   const events = async () => (await fs.readFile(log, "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map(JSON.parse);
   const set = patch => fs.writeFile(model, JSON.stringify({ ...config, ...patch }));
-  return { llm, root, model, events, set };
+  return { llm, root, model, events, set, runtimeOptions };
 }
 
 function explain(llm, id, selection = false, prepare = async () => context(id), verify = async () => {}) {
@@ -141,15 +143,22 @@ test("cancels queued and active calls by owner without terminating resident mode
 });
 
 test("startup failure, cancellation during startup, and shutdown while loading", async t => {
-  const f = await fixture(t, { unready: true }, { startupMs: 250, shutdownMs: 100 });
-  const first = explain(f.llm, "cancel-start");
-  await until(async () => (await f.events()).length > 0);
-  f.llm.cancel(1, "cancel-start");
+  const cancelled = await fixture(t, { unready: true, listenDelay: 400 }, { shutdownMs: 100 });
+  const first = explain(cancelled.llm, "cancel-start");
+  await until(async () => (await cancelled.events()).some(event => event.event === "/health"));
+  cancelled.llm.cancel(1, "cancel-start");
   assert.equal((await first).error.code, "cancelled");
+  await cancelled.llm.close();
+
+  // A deliberately short deadline belongs only to the failure case. Cold
+  // process startup on CI must not decide the cancellation/recovery results.
+  const f = await fixture(t, { unready: true }, { startupMs: 250, shutdownMs: 100 });
   const timeout = await explain(f.llm, "timeout-start");
   assert.equal(timeout.error.code, "timeout");
-  await f.set({ unready: false });
-  assert.ok((await explain(f.llm, "ready")).lines);
+  delete f.runtimeOptions.startupMs;
+  await f.set({ unready: false, listenDelay: 400 });
+  const ready = await explain(f.llm, "ready");
+  assert.ok(ready.lines, JSON.stringify(ready));
   for (const handleTerm of [true, false]) {
     await t.test(`shutdown while loading with signal handler ${handleTerm ? "installed" : "absent"}`, async t => {
       const loading = await fixture(t, { healthHang: true, handleTerm }, { shutdownMs: 100 });
