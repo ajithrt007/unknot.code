@@ -39,6 +39,7 @@ export function TabStrip({
           <button
             className="editor-tab__close"
             aria-label={`Close ${tab.title}`}
+            title={`Close ${tab.title}`}
             onClick={() => onClose(tab.id)}
           >
             ×

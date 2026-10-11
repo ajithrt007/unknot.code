@@ -2,6 +2,7 @@ import Editor from "@monaco-editor/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { editor as MonacoEditor } from "monaco-editor";
 import type { MethodNode, MethodSource } from "../domain/method";
+import { ToolbarIcon } from "./ToolbarIcon";
 import { backend } from "../api/client";
 
 export function MethodEditor({
@@ -43,6 +44,7 @@ export function MethodEditor({
     return () => { observer.disconnect(); editorInstance.current = null; };
   }, []);
   const [saving, setSaving] = useState(false);
+  const [editorReady, setEditorReady] = useState(false);
   useEffect(() => {
     if (draft === null || !method || !source) return;
     const save = saveRef.current;
@@ -70,9 +72,21 @@ export function MethodEditor({
           {method ? method.fully_qualified_name : "No method selected"}
         </span>
         {saving && <em>Saving…</em>}
-        {method && <button onClick={() => {
-          if (onReload()) window.clearTimeout(saveTimer.current);
-        }} disabled={saving}>Reload source</button>}
+        {method && <div className="editor-actions">
+          <button type="button" title="Unfold all" aria-label="Unfold all" disabled={!source || !editorReady}
+            onClick={() => { void editorInstance.current?.getAction("editor.unfoldAll")?.run(); }}>
+            <ToolbarIcon name="expand" />
+          </button>
+          <button type="button" title="Fold all" aria-label="Fold all" disabled={!source || !editorReady}
+            onClick={() => { void editorInstance.current?.getAction("editor.foldAll")?.run(); }}>
+            <ToolbarIcon name="collapse" />
+          </button>
+          <button type="button" title="Reload source" aria-label="Reload source" onClick={() => {
+            if (onReload()) window.clearTimeout(saveTimer.current);
+          }} disabled={saving}>
+            <ToolbarIcon name="reload" />
+          </button>
+        </div>}
       </div>
       <div className="editor-content" ref={content}>
         {method && source ? (
@@ -84,8 +98,12 @@ export function MethodEditor({
             onChange={change}
             onMount={(editor, monaco) => {
               editorInstance.current = editor;
+              setEditorReady(true);
               editor.onDidDispose(() => {
-                if (editorInstance.current === editor) editorInstance.current = null;
+                if (editorInstance.current === editor) {
+                  editorInstance.current = null;
+                  setEditorReady(false);
+                }
               });
               const element = content.current;
               if (element && element.clientWidth > 0 && element.clientHeight > 0) {
@@ -119,6 +137,7 @@ export function MethodEditor({
             }}
             options={{
               readOnly: true,
+              folding: true,
               minimap: { enabled: false },
               lineNumbers: (value) =>
                 String(Number(value) + source.start_line - 1),

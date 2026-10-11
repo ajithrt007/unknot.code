@@ -372,6 +372,7 @@ button {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    align-items: center;
     gap: 8px;
 }
 
@@ -524,12 +525,14 @@ button {
     letter-spacing: .4px;
 }
 
-.explorer-actions {
+.explorer-actions,
+.editor-actions {
     display: flex;
     gap: 2px;
 }
 
-.explorer-actions button {
+.explorer-actions button,
+.editor-actions button {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -542,11 +545,13 @@ button {
     cursor: pointer;
 }
 
-.explorer-actions button:hover:not(:disabled) {
+.explorer-actions button:hover:not(:disabled),
+.editor-actions button:hover:not(:disabled) {
     background: var(--panel-hover);
 }
 
-.explorer-actions button:disabled {
+.explorer-actions button:disabled,
+.editor-actions button:disabled {
     opacity: .4;
     cursor: default;
 }
@@ -643,7 +648,12 @@ button {
     border-bottom: 1px solid var(--border);
     display: flex;
     justify-content: space-between;
+    align-items: center;
     gap: 8px;
+}
+
+.editor-actions {
+    flex-shrink: 0;
 }
 
 .editor-heading span {

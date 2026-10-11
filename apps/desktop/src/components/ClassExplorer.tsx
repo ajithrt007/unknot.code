@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { backend } from "../api/client";
 import type { MethodNode } from "../domain/method";
+import { ToolbarIcon } from "./ToolbarIcon";
 import { ClassMethodLoader } from "../workspace/classMethodLoader";
 
 export function ClassExplorer({ projectId, revision, selectedId, onSelect }: {
@@ -92,17 +93,11 @@ export function ClassExplorer({ projectId, revision, selectedId, onSelect }: {
       <div className="explorer-actions">
         <button type="button" title="Expand all classes" aria-label="Expand all classes" disabled={actionsDisabled}
           onClick={() => setExpanded(new Set(classes.map(cls => cls.id)))}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-            <path d="m7 8 5-5 5 5 M7 16l5 5 5-5" />
-          </svg>
+          <ToolbarIcon name="expand" />
         </button>
         <button type="button" title="Collapse all classes" aria-label="Collapse all classes" disabled={actionsDisabled}
           onClick={() => setExpanded(new Set())}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
-            <path d="m7 4 5 5 5-5 M7 20l5-5 5 5" />
-          </svg>
+          <ToolbarIcon name="collapse" />
         </button>
       </div>
     </div>
