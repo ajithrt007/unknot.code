@@ -1,4 +1,4 @@
-import type { MethodNode, CallRelationship } from "./types";
+import type { MethodNode, CallRelationship, EditorMetadata } from "./types";
 
 export interface IndexRequest {
   version: 1;
@@ -15,6 +15,7 @@ export interface IndexedNode extends MethodNode {
   kind: string;
   language: string;
   source_text: string;
+  editor_metadata?: EditorMetadata;
 }
 export type IndexEvent =
   | { version: 1; type: "ready"; sdk: string; framework: string }

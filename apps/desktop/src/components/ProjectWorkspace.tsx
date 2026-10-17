@@ -152,6 +152,7 @@ export function ProjectWorkspace({
       {divider("editor")}
       <div id="editor-panel" className="workspace-panel workspace-panel--editor" hidden={!layout.editorOpen}>
         <MethodEditor
+          onNavigate={id => { void onSelect(id, { kind: "traverse" }); }}
           aiEnabled={aiEnabled}
           method={selected}
           source={tab.source}

@@ -1129,3 +1129,8 @@ button {
 .settings-section--updates {
     margin-top: 30px;
 }
+
+.method-reference-link {
+  text-decoration: underline;
+  cursor: pointer;
+}

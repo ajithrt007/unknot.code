@@ -57,10 +57,27 @@ export interface ProjectSummary {
   last_opened_at: number;
 }
 
+/** One-based UTF-16 file coordinates, with an exclusive end. */
+export interface EditorRange {
+  start_line: number;
+  start_column: number;
+  end_line: number;
+  end_column: number;
+}
+
+export type SemanticKind = "class" | "interface" | "struct" | "enum" | "typeParameter" | "method" | "property" | "field" | "parameter" | "variable" | "namespace" | "enumMember";
+
+export interface EditorMetadata {
+  version: 1;
+  tokens: (EditorRange & { kind: SemanticKind })[];
+  references: (EditorRange & { target_id: string })[];
+}
+
 export interface MethodSource {
   code: string;
   start_line: number;
   version: string;
+  editor_metadata?: EditorMetadata;
 }
 
 export interface SearchMatch {

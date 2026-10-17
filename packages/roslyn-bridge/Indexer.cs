@@ -130,6 +130,7 @@ internal static class Indexer
                         id = nodeId, name = dto.name, arguments = dto.arguments, display_name = dto.display_name,
                         fully_qualified_name = dto.fully_qualified_name, containing_type = dto.containing_type,
                         file_path = dto.file_path, location = dto.location, source_text = member.ToString(),
+                        editor_metadata = EditorSemantics.Build(root, member.Span, model, method => Resolve(method, id), token),
                     });
                 }
 
@@ -142,6 +143,7 @@ internal static class Indexer
                         fully_qualified_name = entry.ContainingType.ToDisplayString() + ".Main (top-level)",
                         containing_type = entry.ContainingType.ToDisplayString(), file_path = dto.file_path,
                         location = dto.location, source_text = (await tree.GetTextAsync(token)).ToString(span),
+                        editor_metadata = EditorSemantics.Build(root, span, model, method => Resolve(method, id), token),
                     });
                 }
                 nodes += fileNodes.Count;

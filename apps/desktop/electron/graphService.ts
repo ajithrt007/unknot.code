@@ -103,7 +103,7 @@ export class GraphService {
   }
   async methodSource(projectId: string, id: string): Promise<MethodSource> {
     this.requireOpen(projectId);
-    const { method, text } = await this.database.graph("source", projectId, id);
+    const { method, text, editor_metadata } = await this.database.graph("source", projectId, id);
     await this.pendingFileWrites.get(method.file_path)?.catch(() => undefined);
     const source = await fs.readFile(method.file_path, "utf8");
     const lines = source.split(/\r?\n/);
@@ -117,7 +117,7 @@ export class GraphService {
     this.sourceSnapshots.set(projectId + "\0" + id, {
       text: source, version, start: method.location.start_line - 1, end: method.location.end_line,
     });
-    return { code: lines.slice(method.location.start_line - 1, method.location.end_line).join("\n"), start_line: method.location.start_line, version };
+    return { code: lines.slice(method.location.start_line - 1, method.location.end_line).join("\n"), start_line: method.location.start_line, version, editor_metadata };
   }
   async explanationContext(request: ExplanationRequest | SelectionExplanationRequest): Promise<ExplanationContext> {
     const stale = () => new ExplanationError("stale", "Source or graph changed. Reload the method before explaining it.");

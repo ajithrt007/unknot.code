@@ -1,3 +1,4 @@
+import { attachSemantics, defineCodeTheme } from "../editor/semantics";
 import Editor from "@monaco-editor/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type * as Monaco from "monaco-editor";
@@ -19,6 +20,7 @@ export function MethodEditor({
   draft,
   onDraft,
   onReload,
+  onNavigate,
 }: {
   method: MethodNode | null;
   aiEnabled: boolean;
@@ -31,12 +33,14 @@ export function MethodEditor({
   draft: string | null;
   onDraft: (code: string) => void;
   onReload: () => boolean;
+  onNavigate: (id: string) => void;
 }) {
   const saveTimer = useRef<number>();
   const provider = useRef<{ dispose(): void }>();
   const content = useRef<HTMLDivElement>(null);
   const editorInstance = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const projectRef = useRef(projectId); projectRef.current = projectId;
+  const navigateRef = useRef(onNavigate); navigateRef.current = onNavigate;
   const saveRef = useRef(onSave); saveRef.current = onSave;
   const savesInFlight = useRef(0);
   useEffect(() => () => provider.current?.dispose(), []);
@@ -57,6 +61,10 @@ export function MethodEditor({
   const [editorReady, setEditorReady] = useState(false);
   const [explanationEditor, setExplanationEditor] = useState<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const [monacoApi, setMonacoApi] = useState<typeof Monaco | null>(null);
+  useEffect(() => {
+    if (!explanationEditor || !monacoApi || !source || draft !== null || !explanationReady) return;
+    return attachSemantics(explanationEditor, monacoApi, source, id => navigateRef.current(id));
+  }, [explanationEditor, monacoApi, source, method?.id, projectId, revision, draft, explanationReady]);
   const explanation = useExplanations(method && source && explanationReady && draft === null ? {
     project_id: projectId, id: method.id, revision, source_version: source.version,
   } : null, explanationEditor, monacoApi, source?.start_line ?? 1, visible, aiEnabled);
@@ -113,7 +121,8 @@ export function MethodEditor({
           <Editor
             height="100%"
             language="csharp"
-            theme="vs-dark"
+            theme="unknot-dark"
+            beforeMount={defineCodeTheme}
             value={draft ?? source.code}
             onChange={change}
             onMount={(editor, monaco) => {
@@ -160,6 +169,7 @@ export function MethodEditor({
             }}
             options={{
               readOnly: true,
+              "semanticHighlighting.enabled": true,
               folding: true,
               minimap: { enabled: false },
               lineNumbers: (value) =>

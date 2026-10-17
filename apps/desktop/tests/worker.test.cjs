@@ -97,6 +97,7 @@ test("solution-wide references, first TFM, duplicate signatures, incremental dep
   assert.equal(duplicates.length, 2); assert.notEqual(duplicates[0].id, duplicates[1].id);
   const run = initial.nodes.find(node => node.name === "Run"), get = initial.nodes.find(node => node.name === "Get");
   assert.ok(initial.edges.some(edge => edge.source === run.id && edge.target === get.id));
+  assert.ok(run.editor_metadata.references.some(reference => reference.target_id === get.id));
   assert.ok(initial.nodes.every(node => !node.id.includes("net8.0")));
   const file = path.join(root, "B/Work.cs"), entry = path.join(root, "A/Entry.cs");
   await fs.writeFile(file, (await fs.readFile(file, "utf8")).replace("Get()", "Get(int value)"));
@@ -377,3 +378,61 @@ EndGlobal
   for (const name of ["One.sln", "Two.sln"]) await fs.writeFile(path.join(temp, "solutions", name), solution);
   assert.equal(indexed(await client.index(temp)).nodes.length, 9);
 });
+
+for (const framework of ["net8.0", "net10.0"]) {
+  test(`semantic colors and exact source references (${framework})`, { timeout: 90000 }, async t => {
+    const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-semantics-"));
+    t.after(() => fs.rm(temp, { recursive: true, force: true }));
+    await fs.writeFile(path.join(temp, "NuGet.Config"), '<configuration><packageSources><clear /></packageSources></configuration>');
+    await fs.writeFile(path.join(temp, "Test.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>${framework}</TargetFramework><Nullable>enable</Nullable></PropertyGroup></Project>`);
+    const file = `using System;
+interface IService { void Send(int value); }
+class Service : IService {
+    public Service() { }
+    public int Count { get; set; }
+    private int count;
+    public void Send(int value) { count = value; }
+    public void Send(string value) { }
+    public T Echo<T>(T value) => value;
+    public void Run(IService service) {
+        string text = "😀"; Send(text); Send(1);
+        var result = Echo<int>(Count); result.Touch();
+        Action<int> action = Send;
+        service.Send(result);
+        var created = new Service(); Service inferred = new();
+        Run(service);
+        void Local() { }
+        Local(); Console.WriteLine(text);
+        // Send(999) is a comment.
+    }
+}
+static class Extensions { public static void Touch(this int value) { } }
+`;
+    await fs.writeFile(path.join(temp, "Source.cs"), file.replace(/\n/g, "\r\n"));
+    const client = await worker(t, framework);
+    const { nodes } = indexed(await client.index(temp));
+    const run = nodes.find(node => node.name === "Run");
+    const metadata = run.editor_metadata;
+    assert.equal(metadata.version, 1);
+    const lines = file.split("\n");
+    const textAt = range => lines[range.start_line - 1].slice(range.start_column - 1, range.end_column - 1);
+    assert.ok(!metadata.tokens.some(token => textAt(token) === "var"));
+    const references = metadata.references.map(range => ({ text: textAt(range), target: nodes.find(node => node.id === range.target_id), range }));
+    assert.ok(references.every(reference => reference.target));
+    const sends = references.filter(reference => reference.text === "Send");
+    assert.equal(sends.length, 4);
+    assert.deepEqual(sends.map(reference => reference.target.arguments), ["(string)", "(int)", "(int)", "(int)"]);
+    assert.equal(sends[3].target.containing_type, "IService");
+    assert.equal(references.find(reference => reference.text === "Echo").target.name, "Echo");
+    assert.equal(references.find(reference => reference.text === "Touch").target.containing_type, "Extensions");
+    assert.equal(references.find(reference => reference.text === "Run").target.id, run.id);
+    assert.deepEqual(references.filter(reference => ["Service", "new"].includes(reference.text)).map(reference => reference.target.name), [".ctor", ".ctor"]);
+    assert.ok(!references.some(reference => ["Local", "WriteLine"].includes(reference.text)));
+    assert.ok(!references.some(reference => lines[reference.range.start_line - 1].includes("//")));
+    for (const [text, kind] of [["Run", "method"], ["IService", "interface"], ["service", "parameter"], ["text", "variable"], ["Count", "property"], ["Service", "class"]]) {
+      assert.ok(metadata.tokens.some(token => textAt(token) === text && token.kind === kind), `${text}: ${kind}`);
+    }
+    const send = nodes.find(node => node.name === "Send" && node.containing_type === "Service" && node.arguments === "(int)");
+    assert.ok(send.editor_metadata.tokens.some(token => textAt(token) === "count" && token.kind === "field"));
+  });
+}

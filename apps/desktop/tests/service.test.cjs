@@ -35,6 +35,8 @@ test("SQLite thread, cached reopening, background/inactive watching, safe source
   const method = (await service.symbols(id, "PrintFooter"))[0];
   const source = await service.methodSource(id, method.id);
   assert.ok(source.code.includes("PrintFooter"));
+  assert.equal(source.editor_metadata.version, 1);
+  assert.ok(source.editor_metadata.tokens.some(token => token.kind === "method"));
   const graph = await service.focus(id, method.id);
   assert.ok(Object.values(graph.methods).some(node => node.name === "Main"));
   const oldRevision = loaded.revision;

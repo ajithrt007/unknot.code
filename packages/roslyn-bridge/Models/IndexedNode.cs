@@ -22,6 +22,7 @@ internal sealed class IndexedNode
     public string file_path { get; set; } = "";
     // Source range used to navigate to and edit the complete declaration.
     public SourceLocationDto location { get; set; } = new();
+    public EditorMetadata editor_metadata { get; set; } = new();
     // Complete declaration text, or the statements of a top-level entry point.
     public string source_text { get; set; } = "";
 }
