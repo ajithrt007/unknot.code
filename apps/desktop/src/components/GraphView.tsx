@@ -32,6 +32,7 @@ import type { MethodGraph } from "../domain/method";
 import { MethodNode } from "./MethodNode";
 import { LayeredEdge } from "./LayeredEdge";
 import { computeLayeredLayout, type GraphLayout } from "../graph/layout";
+import { useControlPan } from "../graph/useControlPan";
 
 const nodeTypes = { method: MethodNode };
 const edgeTypes = { layered: LayeredEdge };
@@ -111,6 +112,7 @@ export function GraphView({
   const handlePaneClick = useCallback(() => onSelect(null), [onSelect]);
 
   const [instance, setInstance] = useState<ReactFlowInstance | null>(null);
+  const controlPan = useControlPan(instance);
   // Projects whose initial viewport was already placed. First load centers
   // the top-left-most node; later arrivals center the selection instead.
   const placedRef = useRef<Set<string>>(new Set());
@@ -223,7 +225,7 @@ export function GraphView({
   }, [focusRequest, focusNode]);
 
   return (
-    <div className="graph-view">
+    <div className="graph-view" {...controlPan}>
       <ReactFlow
         nodes={nodes as Node[]}
         edges={edges as Edge[]}
@@ -233,10 +235,13 @@ export function GraphView({
         onNodeClick={handleNodeClick}
         onPaneClick={handlePaneClick}
         minZoom={0.1}
+        panOnDrag={false}
+        panActivationKeyCode={null}
+        nodesDraggable={false}
         proOptions={{ hideAttribution: true }}
       >
         <Background />
-        <Controls />
+        <Controls showInteractive={false} />
       </ReactFlow>
     </div>
   );

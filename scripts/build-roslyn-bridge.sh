@@ -34,6 +34,7 @@ echo "Publishing framework-dependent RoslynBridge workers ($rid)..."
 publish_temp="$(mktemp -d)"
 trap 'rm -rf "$publish_temp"' EXIT
 for framework in net8.0 net10.0; do
+  echo "==> Publishing RoslynBridge $framework ($rid)..."
   # Publish fresh: reusing an old self-contained directory can leave runtime DLLs.
   dotnet publish "$helper_csproj" -c Release -f "$framework" -r "$rid" --self-contained false --disable-build-servers -o "$publish_temp/$framework" -v minimal
   publish_dir="$repo_root/packages/roslyn-bridge/bin/Release/$framework/$rid/publish"

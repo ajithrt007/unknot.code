@@ -14,7 +14,7 @@ the graph, Roslyn analyzes symbols, and SQLite stores the indexed graph locally.
 
 ```sh
 ./scripts/run-local.sh                         # build, stage, launch development
-./scripts/run-local.sh --rebuild-bridge --check-only
+./scripts/run-local.sh --check-only
 ./scripts/build-roslyn-bridge.sh osx-arm64     # publish both worker variants
 ./scripts/collect-roslyn-bridge.sh osx-arm64   # stage both for packaging
 
@@ -29,6 +29,8 @@ bun run dist                                  # installer; stage workers first
 `scripts/ensure-native-binding.sh` remains necessary: better-sqlite3 must match
 Electron's Node ABI. Local-run invokes it and verifies an in-memory DB before
 launching. Published worker bundles and local databases are gitignored.
+Each local run saves console output to `logs/run-local/<timestamp>-<pid>.log`
+(gitignored), with timestamped step progress, durations, and failure exit codes.
 
 ## Architecture and indexing
 

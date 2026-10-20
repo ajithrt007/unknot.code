@@ -289,3 +289,21 @@ test("Settings is an application tab, preserves project navigation, and deactiva
   assert.equal(f.requests.length, requests);
   assert.deepEqual(f.trail(), ["B"]);
 });
+
+test("view mode is isolated per tab, preserves drafts and selection, and defaults on reopen", async t => {
+  const f = await fixture(t);
+  assert.equal(f.tab().view, "default");
+  await f.select("A");
+  f.workspace().changeDraft("p", "A", "unsaved");
+  f.workspace().setView("p", "execution");
+  assert.equal(f.tab().view, "execution");
+  assert.equal(f.tab().draft, "unsaved");
+  assert.equal(f.tab().selectedId, "A");
+  await f.open("q");
+  assert.equal(f.tab("q").view, "default");
+  f.workspace().setActiveTab("p");
+  assert.equal(f.tab().view, "execution");
+  f.workspace().closeTab("p");
+  await f.open("p");
+  assert.equal(f.tab().view, "default");
+});

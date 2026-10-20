@@ -172,3 +172,48 @@ export interface AppUpdateState {
   error?: string;
   message?: string;
 }
+
+/** Static control flow for one method. Source coordinates are one-based UTF-16. */
+export interface ExecutionFlow {
+  version: 1;
+  status: "available" | "empty" | "unsupported";
+  message?: string | null;
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+  loops?: FlowLoop[];
+  regions?: FlowRegion[];
+}
+export interface FlowRegion {
+  id: string;
+  kind: "loop" | "try_catch" | "try" | "catch" | "finally";
+  label: string;
+  location: SourceLocation;
+  node_ids: string[];
+}
+export interface FlowLoop {
+  id: string;
+  code: string;
+  location: SourceLocation;
+  node_ids: string[];
+}
+export interface FlowNode {
+  id: string;
+  kind: "entry" | "exit" | "condition" | "loop" | "switch_case" | "code" | "statements" | "call" | "return" | "throw" | "merge";
+  label: string;
+  location?: SourceLocation | null;
+  calls: { label: string; target_id: string }[];
+}
+export interface FlowEdge {
+  id: string;
+  source: string;
+  target: string;
+  label: string;
+  kind: "next" | "true" | "false" | "exception";
+}
+export interface MethodFlow {
+  method_id: string;
+  revision: string;
+  source_text: string;
+  location: SourceLocation;
+  flow: ExecutionFlow | null;
+}

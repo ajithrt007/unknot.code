@@ -12,6 +12,7 @@ import type {
   MethodNode,
   MethodGraph,
   MethodSource,
+  MethodFlow,
   ProjectSummary,
   SearchMatch,
 } from "../domain/method";
@@ -77,6 +78,8 @@ export const backend = {
       project_id: projectId,
       id,
     }),
+  getMethodFlow: (projectId: string, id: string, revision: string) =>
+    invoke<MethodFlow>("codegraph:get-method-flow", { project_id: projectId, id, revision }),
   saveMethodSource: (projectId: string, id: string, code: string, version: string) =>
     invoke<MethodSource>("codegraph:save-method-source", {
       project_id: projectId,

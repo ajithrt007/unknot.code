@@ -1,10 +1,10 @@
-import { attachSemantics, defineCodeTheme } from "../editor/semantics";
+import { attachSemantics, defineCodeTheme, snippetRange } from "../editor/semantics";
 import Editor from "@monaco-editor/react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type * as Monaco from "monaco-editor";
 import { useExplanations } from "../explanations/useExplanations";
 import type { editor as MonacoEditor } from "monaco-editor";
-import type { MethodNode, MethodSource } from "../domain/method";
+import type { MethodNode, MethodSource, SourceLocation } from "../domain/method";
 import { ToolbarIcon } from "./ToolbarIcon";
 import { backend } from "../api/client";
 
@@ -21,6 +21,7 @@ export function MethodEditor({
   onDraft,
   onReload,
   onNavigate,
+  reveal,
 }: {
   method: MethodNode | null;
   aiEnabled: boolean;
@@ -34,6 +35,7 @@ export function MethodEditor({
   onDraft: (code: string) => void;
   onReload: () => boolean;
   onNavigate: (id: string) => void;
+  reveal?: { location: SourceLocation; nonce: number } | null;
 }) {
   const saveTimer = useRef<number>();
   const provider = useRef<{ dispose(): void }>();
@@ -59,6 +61,15 @@ export function MethodEditor({
   }, []);
   const [saving, setSaving] = useState(false);
   const [editorReady, setEditorReady] = useState(false);
+  useEffect(() => {
+    const editor = editorInstance.current;
+    if (!editorReady || !editor || !source || !reveal || !visible || draft !== null) return;
+    const range = snippetRange(reveal.location, source);
+    if (!range) return;
+    editor.setSelection(range);
+    editor.revealRangeInCenter(range);
+    editor.focus();
+  }, [reveal, source, editorReady, visible, draft]);
   const [explanationEditor, setExplanationEditor] = useState<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const [monacoApi, setMonacoApi] = useState<typeof Monaco | null>(null);
   useEffect(() => {

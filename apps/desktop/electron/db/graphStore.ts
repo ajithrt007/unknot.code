@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { MethodGraph, MethodNode, SearchMatch, EditorMetadata } from "../types";
+import type { MethodGraph, MethodNode, SearchMatch, EditorMetadata, MethodFlow } from "../types";
 import type { IndexEvent, IndexedNode } from "../workerProtocol";
 import { FocusGraphCache } from "./focusGraphCache";
 
@@ -14,7 +14,7 @@ const active = `WITH active AS (SELECT s.key scope_key, s.value revision
 
 // Editor metadata stays in storage and source responses, never graph/search payloads.
 function publicNode(data: string): MethodNode {
-  const { editor_metadata: _metadata, ...node } = JSON.parse(data);
+  const { editor_metadata: _metadata, execution_flow: _flow, ...node } = JSON.parse(data);
   return node;
 }
 
@@ -97,6 +97,14 @@ export class GraphStore {
     const row = this.sqlite.prepare(`${active} SELECT data,source_text FROM n WHERE id = @id LIMIT 1`).get({ project, id }) as { data: string; source_text: string } | undefined;
     if (!row) throw new Error(`method not found: ${id}`);
     return { method: publicNode(row.data), text: row.source_text, editor_metadata: JSON.parse(row.data).editor_metadata };
+  }
+  methodFlow(project: string, id: string, revision: string): MethodFlow {
+    // All queries execute serially in the database worker, so this reads one active snapshot.
+    if (this.state(project).revision !== revision) throw new Error("Analysis changed. Wait for the workspace to refresh.");
+    const row = this.sqlite.prepare(`${active} SELECT data,source_text FROM n WHERE id = @id LIMIT 1`).get({ project, id }) as { data: string; source_text: string } | undefined;
+    if (!row) throw new Error(`method not found: ${id}`);
+    const node = JSON.parse(row.data);
+    return { method_id: id, revision, source_text: row.source_text, location: node.location, flow: node.execution_flow?.version === 1 ? node.execution_flow : null };
   }
   roots(project: string): MethodGraph {
     const rows = this.sqlite.prepare(`${active} SELECT data FROM n WHERE NOT EXISTS (SELECT 1 FROM e WHERE e.target = n.id) ORDER BY name COLLATE NOCASE, display_name, id`).all({ project }) as { data: string }[];

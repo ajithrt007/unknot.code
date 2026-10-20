@@ -100,3 +100,26 @@ test("editor metadata is source-only, versioned with atomic scope activation", t
   store.activate(project, "v3", ["a"], ["a"]);
   assert.equal(store.source(project, "A").editor_metadata, undefined);
 });
+
+test("execution flow reads an active revision without leaking into method payloads", t => {
+  const { project, store, batch, registry } = fixture(t);
+  batch("v1", "a", ["A"]);
+  const flow = { version: 1, status: "available", nodes: [{ id: "entry", kind: "entry", label: "Entry", calls: [] }], edges: [] };
+  const row = registry.sqlite.prepare("SELECT data FROM nodes WHERE id = 'A'").get();
+  registry.sqlite.prepare("UPDATE nodes SET data = ? WHERE id = 'A'").run(JSON.stringify({ ...JSON.parse(row.data), execution_flow: flow }));
+  store.activate(project, "v1", ["a"], ["a"]);
+  const revision = store.state(project).revision;
+  assert.deepEqual(store.methodFlow(project, "A", revision).flow, flow);
+  assert.equal(store.methodFlow(project, "A", revision).source_text, store.source(project, "A").text);
+  assert.throws(() => store.methodFlow(project, "A", "old"), /Analysis changed/);
+  for (const node of [store.node(project, "A"), store.source(project, "A").method, ...Object.values(store.roots(project).methods),
+    ...Object.values(store.focus(project, "A").methods), ...store.methods(project, store.classes(project)[0].id),
+    ...store.symbols(project, "A"), ...store.search(project, "Example").map(match => match.method)]) {
+    assert.equal("execution_flow" in node, false);
+  }
+  batch("v2", "a", ["A"]);
+  assert.deepEqual(store.methodFlow(project, "A", revision).flow, flow, "staging stays invisible");
+  store.activate(project, "v2", ["a"], ["a"]);
+  assert.throws(() => store.methodFlow(project, "A", revision), /Analysis changed/);
+  assert.equal(store.methodFlow(project, "A", store.state(project).revision).flow, null, "older indexes request refresh");
+});

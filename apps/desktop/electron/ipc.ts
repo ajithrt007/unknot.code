@@ -100,6 +100,12 @@ export function registerIpc(mainWindow: BrowserWindow, service: GraphService, ll
   ipcMain.handle("codegraph:set-active-project", (_event, args: { project_id: string | null }) => service.setActiveProject(args.project_id));
 
   ipcMain.handle(
+    "codegraph:get-method-flow",
+    (_event, args: { project_id: string; id: string; revision: string }) =>
+      service.methodFlow(args?.project_id, args?.id, args?.revision),
+  );
+
+  ipcMain.handle(
     "codegraph:get-method-source",
     (_event, args: { project_id: string; id: string }) =>
       service.methodSource(args.project_id, args.id),

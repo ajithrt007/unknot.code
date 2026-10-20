@@ -480,6 +480,7 @@ button {
 
 .workspace-panel--editor {
     grid-column: 5;
+    z-index: 5;
 }
 
 .panel-divider {
@@ -495,6 +496,7 @@ button {
 
 .panel-divider--editor {
     grid-column: 4;
+    z-index: 5;
 }
 
 .panel-divider:hover,
@@ -617,7 +619,7 @@ button {
     min-width: 0;
     min-height: 0;
     grid-row: 1;
-    grid-column: 3;
+    grid-column: 3 / -1;
 }
 
 .method-editor {
@@ -768,6 +770,11 @@ button {
 .graph-view {
     width: 100%;
     height: 100%;
+}
+
+.graph-view .react-flow__pane,
+.execution-canvas .react-flow__pane {
+    cursor: default;
 }
 
 .method-node {
@@ -1133,4 +1140,218 @@ button {
 .method-reference-link {
   text-decoration: underline;
   cursor: pointer;
+}
+
+.view-picker {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 8px;
+    flex-shrink: 0;
+}
+
+.view-picker select {
+    color: inherit;
+    background: #0066aa;
+    border: 1px solid #ffffff55;
+    border-radius: 2px;
+    font: inherit;
+    max-width: 200px;
+    height: 22px;
+}
+
+.view-picker option {
+    color: #eee;
+    background: #252526;
+}
+
+.workspace-graph-surface,
+.execution-view {
+    width: 100%;
+    height: 100%;
+}
+
+.execution-canvas {
+    flex: 1;
+    min-height: 0;
+}
+
+.workspace-graph-surface[hidden] {
+    display: none;
+}
+
+.execution-view {
+    display: flex;
+    flex-direction: column;
+}
+
+.execution-notice {
+    padding: 7px 12px;
+    color: var(--fg-muted);
+    font-size: 11px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+}
+
+.execution-empty {
+    padding: 32px;
+    color: var(--fg-muted);
+    line-height: 1.6;
+}
+
+.execution-empty button {
+    display: block;
+    margin-top: 12px;
+}
+
+.execution-empty button,
+.execution-node button {
+    background: #333;
+    color: #ddd;
+    border: 1px solid #666;
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.execution-empty button:hover,
+.execution-node button:hover {
+    background: #444;
+}
+
+.execution-node button:disabled {
+    opacity: .45;
+    cursor: default;
+}
+
+.execution-node {
+    box-sizing: border-box;
+    height: 100%;
+    width: 100%;
+    padding: 12px;
+    background: #252526;
+    border: 1px solid #666;
+    border-radius: 5px;
+    color: #ddd;
+    cursor: pointer;
+}
+
+.execution-node--condition,
+.execution-node--switch_case {
+    background: #292b30;
+}
+
+.execution-node--true {
+    border-color: #4ec98b;
+}
+
+.execution-node--false {
+    border-color: #e06c75;
+}
+
+.execution-node--entry,
+.execution-node--exit {
+    border-radius: 20px;
+    border-color: #56b6c2;
+}
+
+.execution-node--throw {
+    border-color: #df7777;
+}
+
+.execution-node--selected {
+    border-color: #61afef;
+    outline: 2px solid #61afef;
+    outline-offset: 2px;
+}
+
+.execution-node__kind {
+    color: #aaa;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    font-size: 10px;
+    margin-bottom: 6px;
+}
+
+.execution-node pre {
+    font: 12px/17px ui-monospace, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin: 0;
+    max-height: 85px;
+    overflow: hidden;
+}
+
+.execution-node--code pre,
+.execution-node--loop pre {
+    max-height: 204px;
+    overflow: auto;
+}
+
+.execution-node button {
+    display: block;
+    max-width: 100%;
+    height: 24px;
+    margin-top: 2px;
+    padding: 2px 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+}
+
+.execution-edge-label {
+    position: absolute;
+    width: max-content;
+    max-width: 240px;
+    max-height: 76px;
+    overflow: hidden;
+    padding: 4px 7px;
+    border-radius: 3px;
+    background: #1e1e1ef2;
+    color: #ddd;
+    font: 11px/15px ui-monospace, monospace;
+    overflow-wrap: anywhere;
+    pointer-events: all;
+}
+
+
+.execution-group {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    border: 2px solid #c678dd;
+    border-radius: 10px;
+    background: #c678dd06;
+    color: #d9a7e8;
+}
+
+.execution-group--loop {
+    border-color: #e5c07b;
+    background: #e5c07b06;
+    color: #e5c07b;
+}
+
+.execution-group--catch {
+    border-style: dashed;
+}
+
+.execution-group--finally {
+    border-style: double;
+}
+
+.execution-group--selected {
+    border-color: #61afef;
+    outline: 2px solid #61afef;
+    outline-offset: 2px;
+}
+
+.execution-group__label {
+    position: absolute;
+    top: 14px;
+    left: 18px;
+    right: 18px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font: 12px/20px ui-monospace, monospace;
 }

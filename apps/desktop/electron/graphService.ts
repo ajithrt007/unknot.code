@@ -98,6 +98,11 @@ export class GraphService {
   symbols(projectId: string, query: string) { this.requireOpen(projectId); return this.database.graph("symbols", projectId, query); }
   completions(projectId: string, query: string) { this.requireOpen(projectId); return this.database.graph("symbols", projectId, query, true); }
   searchMethods(projectId: string, query: string) { this.requireOpen(projectId); return this.database.graph("search", projectId, query); }
+  methodFlow(projectId: string, id: string, revision: string) {
+    this.requireOpen(projectId);
+    if (![projectId, id, revision].every(value => typeof value === "string" && value.length > 0)) throw new Error("Invalid execution flow request");
+    return this.database.graph("methodFlow", projectId, id, revision);
+  }
   private requireOpen(projectId: string): void {
     if (!this.scheduler.has(projectId)) throw new Error("Project is closed");
   }
