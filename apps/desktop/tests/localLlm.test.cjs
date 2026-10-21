@@ -69,21 +69,22 @@ function explain(llm, id, selection = false, prepare = async () => context(id), 
   return llm.explain(1, id, selection, prepare, verify);
 }
 
-test("environment configuration uses UnKnot Code names and remains lazy", async t => {
+test("legacy environment paths are ignored; managed runtime configuration remains lazy", async t => {
   const old = [process.env.UNKNOT_CODE_LLAMA_SERVER, process.env.UNKNOT_CODE_LLM_MODEL];
-  delete process.env.UNKNOT_CODE_LLAMA_SERVER; delete process.env.UNKNOT_CODE_LLM_MODEL;
   t.after(() => {
     for (const [key, value] of [["UNKNOT_CODE_LLAMA_SERVER", old[0]], ["UNKNOT_CODE_LLM_MODEL", old[1]]]) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
   });
-  assert.deepEqual(await new LocalLlm().status(), { enabled: false, error: null });
-  process.env.UNKNOT_CODE_LLAMA_SERVER = "relative";
-  const configured = new LocalLlm();
-  configured.setEnabled(true);
-  const status = await configured.status();
-  assert.equal(status.enabled, true); assert.match(status.error, /UNKNOT_CODE_LLAMA_SERVER/);
   const f = await fixture(t);
+  process.env.UNKNOT_CODE_LLAMA_SERVER = f.runtimeOptions.executable;
+  process.env.UNKNOT_CODE_LLM_MODEL = f.model;
+  const unconfigured = new LocalLlm();
+  t.after(() => unconfigured.close());
+  assert.deepEqual(await unconfigured.status(), { enabled: false, error: null });
+  unconfigured.setEnabled(true);
+  const status = await unconfigured.status();
+  assert.equal(status.enabled, true); assert.match(status.error, /runtime is unavailable.*Retry setup in Settings/);
   assert.deepEqual(await f.llm.status(), { enabled: true, error: null });
   assert.deepEqual(await f.events(), []);
   await f.llm.close();
@@ -231,4 +232,20 @@ test("AI defaults off, rejects both request types, and opt-out cancels work with
   f.llm.setEnabled(true);
   assert.ok((await explain(f.llm, "on-again")).lines);
   assert.equal((await f.events()).filter(event => event.event === "spawn").length, 1);
+});
+
+test("unload stops startup or inference, releases model files, and permits a fresh configuration", async t => {
+  for (const loading of [false, true]) {
+    const f = await fixture(t, loading ? { unready: true } : { delay: 500 });
+    const pending = explain(f.llm, "before-unload");
+    await until(async () => (await f.events()).some(event => event.event === (loading ? "/health" : "/completion")));
+    await f.llm.unload();
+    assert.equal((await pending).error.code, "disabled");
+    assert.equal(f.llm.child, null);
+    assert.equal(f.llm.starting, null);
+    await f.set({ unready: false, delay: 0 });
+    f.llm.configure(f.runtimeOptions); f.llm.setEnabled(true);
+    assert.ok((await explain(f.llm, "after-unload")).lines);
+    assert.equal((await f.events()).filter(event => event.event === "spawn").length, 2);
+  }
 });

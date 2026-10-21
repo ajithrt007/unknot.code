@@ -83,9 +83,10 @@ Default userData locations:
 - Linux: `~/.config/UnKnot Code/` (or the configured `XDG_CONFIG_HOME`).
 
 Protect the token file with user-only permissions (`chmod 600 .env.local` on
-macOS/Linux), and restart the app after creating or changing it. Existing model
-configuration can stay in the same file. The token stays in Electron's main
-process; renderer IPC only receives update state and download progress.
+macOS/Linux), and restart the app after creating or changing it. AI runtime and
+model files are managed by the app and require no path configuration. The token
+stays in Electron's main process; renderer IPC only receives update state and
+download progress.
 
 Installed supported builds check shortly after launch and every six hours,
 automatically download a newer stable release, and offer **Restart now** to
@@ -96,6 +97,8 @@ update error rather than silently reporting that the app is current.
 Automatic installation is supported for signed macOS builds, Windows NSIS
 installations, and Linux AppImage installations. Windows portable and Linux DEB
 packages are updated manually. Development runs do not contact the update feed.
+The local launch script does not load `.env` files, and development builds do
+not read private-update credentials.
 This is the first native-updater release: install `3.3.0` manually; subsequent
 published versions can update through this mechanism. Online installation still
 needs end-to-end validation with two published, appropriately signed releases.
@@ -104,6 +107,6 @@ needs end-to-end validation with two published, appropriately signed releases.
 
 Install a .NET SDK (8 or newer; 10 recommended) to analyze projects. Installers
 include both framework-dependent analyzer workers, not the SDK itself. AI
-features default off; llama.cpp and GGUF models remain separately configured,
-local-only dependencies. Local model files, `.env.local`, databases, and build
-outputs are excluded from Git commits and release installers.
+features default off; missing llama.cpp and Qwen GGUF files download on opt-in
+after a disk-space check. Inference stays local. Local model files, `.env.local`,
+databases, and build outputs are excluded from Git commits and release installers.

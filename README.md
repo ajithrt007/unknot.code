@@ -160,35 +160,37 @@ code in a tooltip after the selection remains unchanged for one second. This is
 an opt-in local experiment. In the fixed Settings tab, turn on **AI features**
 to enable method summaries and selection tooltips. It defaults to off and your
 choice is saved between launches. Turning it off hides explanations, cancels
-pending work, and prevents new model calls. An already-loaded model stays
-resident until app quit. Install `llama-server` from llama.cpp and download
-**Qwen2.5-Coder 0.5B Instruct Q4_K_M** (491 MB) separately:
+pending work, and stops the local server. Downloaded files stay on disk for reuse.
 
-- [llama.cpp installation and server documentation](https://github.com/ggml-org/llama.cpp/tree/master/tools/server)
-- [Official Qwen GGUF model](https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/blob/main/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf)
+When enabled, the app automatically downloads missing **llama.cpp b11429** runtime
+files and **Qwen2.5-Coder 1.5B Instruct Q4_K_M** weights (about 1.1 GB). Setup runs
+in the background and its progress appears in Settings. Settings shows the
+estimated installed footprint, additional free disk space required, and available
+space before downloading. The free-space requirement includes missing downloads,
+runtime extraction, and 256 MiB of headroom. Insufficient or unqueryable space
+blocks downloads; free space or correct access to the installation drive, then
+choose **Retry setup**. This measures disk storage, not available RAM.
 
-Use a current llama.cpp build supporting `/apply-template`, `/tokenize`, and
-`/completion` with native GBNF grammar constraints. Keep the executable and its required
-libraries together. On macOS, `brew install llama.cpp` supplies the runtime.
-Set both absolute paths in the environment **before launching UnKnot Code**:
+Downloads are pinned and checksum-verified, with platform-specific runtime
+libraries kept together. Managed files live under Electron's userData directory
+in `ai/`; they are not bundled with installers. Network failures and app shutdown
+retain resumable partial downloads, including when AI is turned off. Enabling AI
+again reuses completed files and resumes interrupted downloads. To reclaim disk
+space, choose **Clear files** beside **Clear local AI files** in Settings. This
+turns AI off, stops the server and downloads, and removes completed and partial
+managed files. Enabling AI after clearing downloads them again. Cleanup failures
+appear in Settings with a retry action.
 
-```sh
-export UNKNOT_CODE_LLAMA_SERVER="/absolute/path/to/llama-server"
-export UNKNOT_CODE_LLM_MODEL="/absolute/path/to/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"
-./scripts/run-local.sh
-```
+Runtime installation supports Apple Silicon, Intel Mac, Windows x64, and Linux
+x64. The app manages the runtime and model together; no local paths, environment
+variables, or manual installation are required. Legacy runtime/model path
+overrides are ignored. After the initial download, enabled installations can be
+reused offline across application restarts. Other platforms do not currently
+support local AI.
 
-Neither variable configured hides the feature. Partial configuration or an
-inaccessible file displays a setup error. GUI launches must inherit these
-variables, or put the two assignments in the checkout root’s Git-ignored
-`.env.local`. Electron reads that file on startup for VS Code, Bun, and script
-launches; explicitly exported variables take precedence. Packaged apps read
-`.env.local` from their Electron userData directory instead. Existing Roslyn
-analyzer variables retain their names. Downloaded assets in `.local/llm/` are
-also ignored by Git. Restart Electron after changing configuration.
-
-The first explanation starts one app-owned loopback server. Its model remains
-loaded until the application quits (closing the window on macOS does not quit).
+After setup completes, the first explanation starts one app-owned loopback
+server. Its model remains loaded until AI is disabled or the application quits
+(closing the window on macOS does not quit).
 Apple Silicon uses Metal; other platforms initially use CPU inference. Startup
 can take up to 60 seconds, and individual requests time out after 30 seconds.
 No source is sent to remote services and prompts are not logged or persisted.
@@ -201,16 +203,15 @@ wrap visually in narrow panels. Changes to selection, source, or navigation
 cancel obsolete work; Escape dismisses a selection tooltip. Failed method
 requests can be retried with the “Retry explanation” button.
 
-The 0.5B model prioritizes footprint. Explanations can miss subtle control flow,
-side effects, or external-call behavior and require review against the source.
-Memory depends on context and the backend; a preliminary budget is about
-0.8–1.5 GB beyond Electron, **not a measured result**. To evaluate a real setup,
+Local explanations can miss subtle control flow, side effects, or external-call
+behavior and require review against the source. Memory depends on the model,
+context, and backend. To evaluate a real setup,
 record cold-start time, warm explanation time, and the llama-server process's
 peak memory while navigating `examples/OrderSystem`, then check its summaries
 against method bodies and selected branches/calls. Runtime/model assets are
 not included in installers or committed to the repository.
 
-A local Apple Silicon smoke run with llama.cpp v0.6.0 and this 0.5B model
+A historical Apple Silicon smoke run with llama.cpp v0.6.0 and the smaller 0.5B model
 returned responses through both explanation paths, using roughly 728 MiB of
 server RSS after the requests. This is a single warm-cache sample, not peak
 memory or a performance guarantee. The model sometimes confused the highlighted

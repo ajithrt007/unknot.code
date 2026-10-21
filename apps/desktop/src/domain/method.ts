@@ -156,6 +156,20 @@ export type ExplanationResult =
 export interface ExplanationStatus {
   enabled: boolean;
   error: string | null;
+  ready?: boolean;
+}
+
+export interface AISetupState {
+  revision: number;
+  enabled: boolean;
+  status: "disabled" | "checking" | "downloading" | "verifying" | "extracting" | "ready" | "stopping" | "removing" | "error";
+  component: "runtime" | "model" | null;
+  received_bytes: number;
+  total_bytes: number | null;
+  installed_bytes: number;
+  required_free_bytes: number;
+  available_bytes: number | null;
+  error: string | null;
 }
 
 export interface AppSettings {

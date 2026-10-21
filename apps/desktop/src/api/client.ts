@@ -3,6 +3,7 @@
 
 import type {
   AppSettings,
+  AISetupState,
   AppUpdateState,
   ExplanationRequest,
   SelectionExplanationRequest,
@@ -34,6 +35,11 @@ async function invoke<T>(channel: string, args?: unknown): Promise<T> {
 }
 
 export const backend = {
+  getAISetupState: () => invoke<AISetupState>("unknot-code:get-ai-setup-state"),
+  retryAISetup: () => invoke<AISetupState>("unknot-code:retry-ai-setup"),
+  clearLocalAIFiles: () => invoke<AISetupState>("unknot-code:clear-local-ai-files"),
+  onAISetupState: (listener: (state: AISetupState) => void) =>
+    window.electronAPI.on("unknot-code:ai-setup-state", payload => listener(payload as AISetupState)),
   getUpdateState: () => invoke<AppUpdateState>("unknot-code:get-update-state"),
   checkUpdates: (manual = true) => invoke<AppUpdateState>("unknot-code:check-updates", { manual }),
   downloadUpdate: () => invoke<AppUpdateState>("unknot-code:download-update"),

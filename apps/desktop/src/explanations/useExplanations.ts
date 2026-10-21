@@ -22,13 +22,19 @@ export function useExplanations(context: Omit<ExplanationRequest, "request_id"> 
   useEffect(() => {
     if (!aiEnabled) { setStatus(null); return; }
     let active = true;
-    void backend.explanationStatus().then(result => { if (active) setStatus(result); }).catch(() => {
+    let updates = 0;
+    const unsubscribe = backend.onAISetupState(next => {
+      updates++;
+      const status = { enabled: next.enabled, ready: next.status === "ready", error: next.error };
+      if (active) setStatus(previous => previous?.enabled === status.enabled && previous.ready === status.ready && previous.error === status.error ? previous : status);
+    });
+    void backend.explanationStatus().then(result => { if (active && !updates) setStatus(result); }).catch(() => {
       if (active) setStatus({ enabled: true, error: "Could not check local explanation configuration." });
     });
-    return () => { active = false; };
+    return () => { active = false; unsubscribe(); };
   }, [aiEnabled]);
   useEffect(() => {
-    if (!aiEnabled || !key || !summaryKey || !status?.enabled || status.error) return;
+    if (!aiEnabled || !key || !summaryKey || !status?.enabled || status.ready === false || status.error) return;
     const request: Omit<ExplanationRequest, "request_id"> = JSON.parse(key);
     const session = new ExplanationSession(backend.cancelExplanation);
     setSummary({ key: summaryKey, result: null });
@@ -37,11 +43,12 @@ export function useExplanations(context: Omit<ExplanationRequest, "request_id"> 
     return () => session.cancel();
   }, [key, summaryKey, status, aiEnabled]);
   useEffect(() => {
-    if (!aiEnabled || !key || !status?.enabled || status.error || !editor || !monaco || !visible) return;
+    if (!aiEnabled || !key || !status?.enabled || status.ready === false || status.error || !editor || !monaco || !visible) return;
     return attachSelectionTooltip(editor, monaco, JSON.parse(key), startLine, backend);
   }, [key, editor, monaco, startLine, visible, status, aiEnabled]);
   if (!aiEnabled || !status?.enabled || !key) return null;
   if (status.error) return { error: status.error, retry };
+  if (status.ready === false) return null;
   if (summary?.key !== summaryKey || !summary.result) return { loading: true };
   return "lines" in summary.result ? { lines: summary.result.lines } : { error: summary.result.error.message, retry };
 }

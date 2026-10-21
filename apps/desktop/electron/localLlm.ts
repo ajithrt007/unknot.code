@@ -16,11 +16,12 @@ interface Task {
   resolve: (result: ExplanationResult) => void;
   failure?: ExplanationError;
 }
-interface Options {
-  executable?: string;
+export interface LocalLlmFiles {
+  executable: string;
+  model: string;
+}
+interface Options extends Partial<LocalLlmFiles> {
   argsPrefix?: string[];
-  model?: string;
-  configError?: string;
   startupMs?: number;
   generationMs?: number;
   shutdownMs?: number;
@@ -72,16 +73,41 @@ export class LocalLlm {
   private tasks = new Map<string, Task>();
   private cache = new Map<string, [string, string]>();
   private closePromise: Promise<void> | null = null;
+  private unloading: Promise<void> | null = null;
+  private idleWaiters = new Set<() => void>();
 
   constructor(private options: Options = {}) {
-    this.executable = options.executable ?? process.env.UNKNOT_CODE_LLAMA_SERVER;
-    this.model = options.model ?? process.env.UNKNOT_CODE_LLM_MODEL;
+    this.executable = options.executable;
+    this.model = options.model;
+  }
+
+  configure(config: LocalLlmFiles): void {
+    if (this.child || this.starting || this.unloading || this.stopping) throw new Error("Stop the local model before changing its files.");
+    this.executable = config.executable;
+    this.model = config.model;
+    this.cache.clear();
+  }
+
+  /** Reusable shutdown, required before deleting app-managed files on Windows. */
+  unload(): Promise<void> {
+    if (this.unloading) return this.unloading;
+    this.setEnabled(false);
+    this.startupController?.abort(new ExplanationError("disabled", "AI features are turned off in Settings."));
+    const active = this.active;
+    this.unloading = (async () => {
+      const child = this.child; this.child = null;
+      if (child) await this.terminate(child);
+      await this.starting?.catch(() => undefined);
+      if (active && this.active === active) await new Promise<void>(resolve => this.idleWaiters.add(resolve));
+      this.cache.clear();
+    })().finally(() => { this.unloading = null; });
+    return this.unloading;
   }
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (enabled) return;
-    // Opting out cancels work without unloading the app-lifetime model.
+    // Block requests immediately; AISetup awaits unload before removing files.
     for (const task of [...this.tasks.values()]) {
       task.failure = new ExplanationError("disabled", "AI features are turned off in Settings.");
       task.controller.abort(task.failure);
@@ -99,13 +125,13 @@ export class LocalLlm {
   }
 
   private async validateConfig(): Promise<void> {
-    if (this.options.configError) throw new ExplanationError("setup", this.options.configError);
-    for (const [name, value] of [["UNKNOT_CODE_LLAMA_SERVER", this.executable], ["UNKNOT_CODE_LLM_MODEL", this.model]] as const) {
-      if (!value || !path.isAbsolute(value)) throw new ExplanationError("setup", `Set ${name} to an absolute local file path.`);
+    for (const [name, value] of [["runtime", this.executable], ["model", this.model]] as const) {
+      const message = `The local AI ${name} is unavailable. Retry setup in Settings.`;
+      if (!value || !path.isAbsolute(value)) throw new ExplanationError("setup", message);
       try {
         if (!(await fs.stat(value)).isFile()) throw new Error();
-        await fs.access(value, name.endsWith("SERVER") && process.platform !== "win32" ? fs.constants.X_OK : fs.constants.R_OK);
-      } catch { throw new ExplanationError("setup", `${name} must point to an accessible ${name.endsWith("SERVER") ? "llama-server executable" : "GGUF model"}.`); }
+        await fs.access(value, name === "runtime" && process.platform !== "win32" ? fs.constants.X_OK : fs.constants.R_OK);
+      } catch { throw new ExplanationError("setup", message); }
     }
   }
 
@@ -180,11 +206,13 @@ export class LocalLlm {
       while (this.cache.size > 100) this.cache.delete(this.cache.keys().next().value!);
       this.finish(task, { request_id: task.requestId, lines });
     } catch (error) {
-      const failure = task.failure ?? (error instanceof ExplanationError ? error : new ExplanationError("runtime", "Local explanation failed. Check your llama-server version and model, then select the code again."));
+      const failure = task.failure ?? (error instanceof ExplanationError ? error : new ExplanationError("runtime", "Local explanation failed. Retry setup in Settings, then select the code again."));
       this.finish(task, { request_id: task.requestId, error: { code: failure.code, message: failure.message } });
     } finally {
       clearTimeout(timer);
       this.active = null;
+      for (const resolve of this.idleWaiters) resolve();
+      this.idleWaiters.clear();
       void this.pump();
     }
   }
@@ -196,9 +224,10 @@ export class LocalLlm {
   }
 
   private async start(): Promise<void> {
+    if (this.unloading) await this.unloading;
     if (this.starting) return this.starting;
     if (this.child) return;
-    if (this.stopping) throw new ExplanationError("cancelled", "Application is closing.");
+    if (this.stopping || !this.enabled) throw new ExplanationError("cancelled", "Local model startup was cancelled.");
     this.starting = this.launch();
     try { await this.starting; } finally { this.starting = null; }
   }
@@ -206,7 +235,7 @@ export class LocalLlm {
   private async launch(): Promise<void> {
     await this.validateConfig();
     const port = await availablePort();
-    if (this.stopping) throw new ExplanationError("cancelled", "Application is closing.");
+    if (this.stopping || !this.enabled) throw new ExplanationError("cancelled", "Local model startup was cancelled.");
     this.cache.clear(); // A restarted process may load replaced model weights.
     this.endpoint = `http://127.0.0.1:${port}`;
     this.apiKey = randomUUID();
@@ -269,6 +298,7 @@ export class LocalLlm {
       const child = this.child;
       this.child = null;
       if (child) await this.terminate(child);
+      await this.unloading;
       await this.starting?.catch(() => undefined);
       this.cache.clear();
     })();

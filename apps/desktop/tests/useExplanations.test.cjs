@@ -38,15 +38,17 @@ function runtime() {
     dispose() { slots.forEach(slot => slot.cleanup?.()); },
   };
 }
-async function fixture(t, initialEnabled = true) {
+async function fixture(t, initialEnabled = true, ready = true) {
   const rt = runtime(), requests = [], cancellations = [], attachments = [], statusChecks = [];
   let aiEnabled = initialEnabled;
+  let setupListener;
   const { ExplanationSession } = load("session", {});
   let context = { project_id: "p", id: "first", revision: "r", source_version: "v" };
   const hook = load("useExplanations", {
     react: rt.react,
     "../api/client": { backend: {
-      explanationStatus: async () => { statusChecks.push(true); return { enabled: true, error: null }; },
+      explanationStatus: async () => { statusChecks.push(true); return { enabled: true, ready, error: null }; },
+      onAISetupState: listener => { setupListener = listener; return () => { setupListener = undefined; }; },
       explainMethod: request => new Promise(resolve => requests.push({ request, resolve })),
       cancelExplanation: async id => { cancellations.push(id); },
     } },
@@ -60,7 +62,7 @@ async function fixture(t, initialEnabled = true) {
   const render = () => hook(context, editor, monaco, 1, true, aiEnabled);
   rt.setRender(render); rt.flush(); await tick(); rt.flush();
   t.after(() => rt.dispose());
-  return { rt, requests, cancellations, attachments, statusChecks, setAI(enabled) { aiEnabled = enabled; rt.setRender(render); }, change(next) { context = next; rt.setRender(render); } };
+  return { rt, requests, cancellations, attachments, statusChecks, setup(next) { setupListener?.(next); }, setAI(enabled) { aiEnabled = enabled; rt.setRender(render); }, change(next) { context = next; rt.setRender(render); } };
 }
 
 test("failed summaries can retry the same method without navigating away", async t => {
@@ -117,4 +119,21 @@ test("off hides both AI features, performs no requests, and ignores late respons
   assert.equal(f.rt.flush(), null);
   f.setAI(true); f.rt.flush(); await tick(); f.rt.flush();
   assert.equal(f.requests.length, 2);
+});
+
+test("downloads suppress requests and readiness automatically activates both explanation paths", async t => {
+  const f = await fixture(t, true, false);
+  assert.equal(f.rt.flush(), null);
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.attachments.length, 0);
+  f.setup({ enabled: true, status: "downloading", error: null }); f.rt.flush();
+  assert.equal(f.requests.length, 0);
+  f.setup({ enabled: true, status: "ready", error: null }); f.rt.flush();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.attachments.length, 1);
+  f.setup({ enabled: true, status: "ready", error: null }); f.rt.flush();
+  assert.equal(f.requests.length, 1, "unchanged setup events do not restart inference");
+  f.setup({ enabled: false, status: "removing", error: null });
+  assert.equal(f.rt.flush(), null);
+  assert.ok(f.cancellations.includes(f.requests[0].request.request_id));
 });

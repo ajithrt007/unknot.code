@@ -110,14 +110,6 @@ in_frontend() (
 
 log INFO "Full output: $log_file"
 
-# Checkout-local environment (ignored by Git), inherited by Electron.
-if [[ -f "$repo_root/.env.local" ]]; then
-  log INFO "Loading checkout-local environment from .env.local"
-  set -a
-  source "$repo_root/.env.local"
-  set +a
-fi
-
 detect_rid() {
   local os arch
   os="$(uname -s)"

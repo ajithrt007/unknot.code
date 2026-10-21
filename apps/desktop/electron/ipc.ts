@@ -3,30 +3,52 @@ import { GraphService } from "./graphService";
 import { LocalLlm } from "./localLlm";
 import { AppSettingsStore } from "./appSettings";
 import { UpdateService } from "./updateService";
-import { ExplanationRequest, SelectionExplanationRequest, LoadProgress } from "./types";
+import { AISetup } from "./aiSetup";
+import { ExplanationRequest, SelectionExplanationRequest, LoadProgress, AppSettings } from "./types";
 
 function emitProgress(window: BrowserWindow | null, p: LoadProgress): void {
   window?.webContents.send("project-load-progress", p);
 }
 
-export function registerIpc(mainWindow: BrowserWindow, service: GraphService, llm: LocalLlm, settings: AppSettingsStore, updates: UpdateService): void {
+export function registerIpc(mainWindow: BrowserWindow, service: GraphService, llm: LocalLlm, settings: AppSettingsStore, updates: UpdateService, aiSetup: AISetup): void {
+  let settingsWork: Promise<unknown> = Promise.resolve();
+  const changeAI = (enabled: boolean, clear = false): Promise<AppSettings> => {
+    const operation = settingsWork.catch(() => undefined).then(async () => {
+      const next = await settings.setAIEnabled(enabled);
+      if (clear) aiSetup.clearFiles();
+      else aiSetup.setEnabled(next.ai_features_enabled);
+      for (const window of BrowserWindow.getAllWindows()) window.webContents.send("unknot-code:settings-changed", next);
+      return next;
+    });
+    settingsWork = operation;
+    return operation;
+  };
+  ipcMain.handle("unknot-code:get-ai-setup-state", () => aiSetup.getState());
+  ipcMain.handle("unknot-code:retry-ai-setup", () => aiSetup.retry());
+  ipcMain.handle("unknot-code:clear-local-ai-files", async () => {
+    await changeAI(false, true);
+    return aiSetup.snapshot();
+  });
   ipcMain.handle("unknot-code:get-update-state", () => updates.get());
   ipcMain.handle("unknot-code:check-updates", (_event, request?: { manual?: boolean }) => updates.check(request?.manual !== false));
   ipcMain.handle("unknot-code:download-update", () => updates.download());
   ipcMain.handle("unknot-code:install-update", () => updates.restart());
   ipcMain.handle("unknot-code:get-settings", () => settings.get());
-  ipcMain.handle("unknot-code:set-ai-enabled", async (_event, request: { enabled: boolean }) => {
-    const next = await settings.setAIEnabled(request?.enabled);
-    llm.setEnabled(next.ai_features_enabled);
-    for (const window of BrowserWindow.getAllWindows()) window.webContents.send("unknot-code:settings-changed", next);
-    return next;
+  ipcMain.handle("unknot-code:set-ai-enabled", (_event, request: { enabled: boolean }) => changeAI(request?.enabled));
+  ipcMain.handle("unknot-code:llm-status", async () => {
+    const state = aiSetup.snapshot();
+    if (!state.enabled || state.status !== "ready") return { enabled: state.enabled, ready: false, error: state.error };
+    return { ...await llm.status(), ready: true };
   });
-  ipcMain.handle("unknot-code:llm-status", () => llm.status());
   const owners = new Set<number>();
   for (const [channel, selection] of [["unknot-code:explain-method", false], ["unknot-code:explain-selection", true]] as const) {
     ipcMain.handle(channel, (event, request: ExplanationRequest | SelectionExplanationRequest) => {
       if (!request || typeof request.request_id !== "string" || request.request_id.length > 200) throw new Error("Invalid explanation request");
       if (selection && !("selection" in request)) throw new Error("Selection is required");
+      const state = aiSetup.snapshot();
+      if (!state.enabled || state.status !== "ready") return { request_id: request.request_id,
+        error: { code: state.enabled ? "setup" : "disabled", message: state.enabled
+          ? state.error ?? "AI setup is in progress. See Settings for download progress." : "AI features are turned off in Settings." } };
       const owner = event.sender.id;
       if (!owners.has(owner)) {
         owners.add(owner);

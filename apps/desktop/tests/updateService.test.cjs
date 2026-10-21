@@ -62,14 +62,15 @@ test("checks coalesce, automatic remount checks are throttled, and errors redact
   f.service.dispose(); assert.equal(f.driver.listenerCount("update-available"), 0);
 });
 
-test("each installation reads its own ignored update token, with environment precedence", async t => {
+test("only installed builds read private-update credentials, with environment precedence", async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "unknot-updater-"));
   t.after(() => fs.rm(root,{recursive:true,force:true}));
-  const desktop = path.join(root, "apps/desktop"), data = path.join(root,"data");
+  const data = path.join(root,"data");
   await fs.mkdir(data);
   await fs.writeFile(path.join(root,".env.local"),'UNKNOT_CODE_UPDATE_TOKEN=development-token\n');
   await fs.writeFile(path.join(data,".env.local"),'UNKNOT_CODE_UPDATE_TOKEN=installed-token\n');
-  assert.deepEqual(await updateConfig(desktop,data,false,{}),{token:"development-token"});
-  assert.deepEqual(await updateConfig(desktop,data,true,{}),{token:"installed-token"});
-  assert.deepEqual(await updateConfig(desktop,data,true,{UNKNOT_CODE_UPDATE_TOKEN:"exported-token"}),{token:"exported-token"});
+  assert.deepEqual(await updateConfig(root,false,{}),{});
+  assert.deepEqual(await updateConfig(data,false,{UNKNOT_CODE_UPDATE_TOKEN:"exported-token"}),{});
+  assert.deepEqual(await updateConfig(data,true,{}),{token:"installed-token"});
+  assert.deepEqual(await updateConfig(data,true,{UNKNOT_CODE_UPDATE_TOKEN:"exported-token"}),{token:"exported-token"});
 });

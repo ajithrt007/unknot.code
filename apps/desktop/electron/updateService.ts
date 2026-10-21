@@ -17,11 +17,12 @@ interface Options {
   configError?: string;
 }
 
-export async function updateConfig(appPath: string, userData: string, packaged: boolean,
+export async function updateConfig(userData: string, packaged: boolean,
   environment: NodeJS.ProcessEnv = process.env): Promise<{ token?: string; configError?: string }> {
+  if (!packaged) return {};
   if (environment.UNKNOT_CODE_UPDATE_TOKEN !== undefined) return { token: environment.UNKNOT_CODE_UPDATE_TOKEN };
   try {
-    const file = path.join(packaged ? userData : path.resolve(appPath, "../.."), ".env.local");
+    const file = path.join(userData, ".env.local");
     return { token: parseEnv(await fs.readFile(file, "utf8")).UNKNOT_CODE_UPDATE_TOKEN };
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : { configError: "Could not read update configuration." };

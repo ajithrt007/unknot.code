@@ -24,10 +24,12 @@
     "chokidar": "^4.0.3",
     "drizzle-orm": "^0.45.3",
     "electron-updater": "^6.6.2",
+    "extract-zip": "2.0.1",
     "monaco-editor": "^0.48.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "reactflow": "^11.11.4"
+    "reactflow": "^11.11.4",
+    "tar": "^7.5.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
