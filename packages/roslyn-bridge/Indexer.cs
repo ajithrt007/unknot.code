@@ -22,20 +22,7 @@ internal static class Indexer
         var solution = loaded.solution;
         var projects = solution.Projects.Where(p => p.Language == LanguageNames.CSharp).ToList();
         var dependencyGraph = solution.GetProjectDependencyGraph();
-        var affected = new HashSet<ProjectId>();
-
-        if (!request.full_index)
-        {
-            foreach (var project in projects)
-                if (project.Documents.Any(d => request.changed_paths.Any(f => Utils.SamePath(d.FilePath, f))))
-                {
-                    affected.Add(project.Id);
-                    affected.UnionWith(dependencyGraph.GetProjectsThatTransitivelyDependOnThisProject(project.Id));
-                }
-        }
-        // Unknown paths mean ownership may have changed; rebuild conservatively.
-        if (request.full_index || affected.Count == 0) affected.UnionWith(projects.Select(p => p.Id));
-
+        var affected = GetAffectedProjects(solution, projects, request, token);
         var baseDir = Directory.Exists(request.root_path) ? Path.GetFullPath(request.root_path) : Path.GetDirectoryName(Path.GetFullPath(request.root_path))!;
         var scopes = projects.ToDictionary(p => p.Id, p => Scope(p, baseDir));
         var catalog = new Dictionary<string, List<(ProjectId project, string id)>>();
@@ -194,6 +181,27 @@ internal static class Indexer
         }
         token.ThrowIfCancellationRequested();
         return (nodes, edges);
+    }
+
+    private static HashSet<ProjectId> GetAffectedProjects(Solution solution, IEnumerable<Project> projects, WorkerRequest request, CancellationToken token)
+    {
+        var dependencyGraph = solution.GetProjectDependencyGraph();
+        var affected = new HashSet<ProjectId>();
+
+        token.ThrowIfCancellationRequested();
+
+        if (!request.full_index)
+        {
+            foreach (var project in projects)
+                if (project.Documents.Any(d => request.changed_paths.Any(f => Utils.SamePath(d.FilePath, f))))
+                {
+                    affected.Add(project.Id);
+                    affected.UnionWith(dependencyGraph.GetProjectsThatTransitivelyDependOnThisProject(project.Id));
+                }
+        }
+        // Unknown paths mean ownership may have changed; rebuild conservatively.
+        if (request.full_index || affected.Count == 0) affected.UnionWith(projects.Select(p => p.Id));
+        return affected;
     }
 
     private static string EntryPointId(string scope) => "csharp:" + scope + ":entry-point";
