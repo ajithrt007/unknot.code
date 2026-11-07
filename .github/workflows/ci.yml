@@ -1,0 +1,77 @@
+name: Tests and builds
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  desktop:
+    name: ${{ matrix.platform }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: mac
+            arch: arm64
+            rid: osx-arm64
+          - os: macos-15-intel
+            platform: mac
+            arch: x64
+            rid: osx-x64
+          - os: windows-2022
+            platform: win
+            arch: x64
+            rid: win-x64
+          - os: ubuntu-24.04
+            platform: linux
+            arch: x64
+            rid: linux-x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/prepare-desktop
+      - name: Desktop tests
+        shell: bash
+        working-directory: apps/desktop
+        run: bun run test
+      - name: Validate migrations
+        shell: bash
+        working-directory: apps/desktop
+        run: bun run db:check
+      - name: Stage analyzer workers
+        shell: bash
+        run: |
+          bash scripts/build-roslyn-bridge.sh "${{ matrix.rid }}"
+          bash scripts/collect-roslyn-bridge.sh "${{ matrix.rid }}"
+      - name: Build desktop
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          bun run build
+          bun run build:electron
+      - name: Package unsigned test artifacts
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: bun x electron-builder --${{ matrix.platform }} --${{ matrix.arch }} --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest*.yml
+          if-no-files-found: error
+          retention-days: 7

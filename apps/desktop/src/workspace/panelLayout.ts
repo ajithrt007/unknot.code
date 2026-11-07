@@ -48,31 +48,23 @@ export function writePanelLayout(storage: LayoutStorage, layout: PanelLayout): v
 
 // Compute rendered widths without changing the user's preferred widths.
 export function fitPanelWidths(layout: PanelLayout, workspaceWidth: number) {
-  const handles = (Number(layout.explorerOpen) + Number(layout.editorOpen)) * dividerWidth;
-  const available = Math.max(0, workspaceWidth - handles - graphMinimum);
-  const explorerMin = layout.explorerOpen ? panelMinimums.explorer : 0;
-  const editorMin = layout.editorOpen ? panelMinimums.editor : 0;
-  const explorer = layout.explorerOpen ? Math.max(explorerMin, layout.explorerWidth) : 0;
-  const editor = layout.editorOpen ? Math.max(editorMin, layout.editorWidth) : 0;
-  if (explorer + editor <= available) return { explorer, editor };
-  const minimum = explorerMin + editorMin;
-  // Also avoid overflow in previews smaller than Electron's 800px minimum.
-  if (available < minimum) {
-    const scale = minimum ? available / minimum : 0;
-    return { explorer: explorerMin * scale, editor: editorMin * scale };
-  }
-  const extra = explorer - explorerMin + editor - editorMin;
-  const scale = extra ? (available - minimum) / extra : 0;
-  return {
-    explorer: explorerMin + (explorer - explorerMin) * scale,
-    editor: editorMin + (editor - editorMin) * scale,
-  };
+  // The editor overlays the graph. Its visibility and width must never
+  // change the explorer width (and therefore the underlying canvas size).
+  const explorerMax = Math.max(0, workspaceWidth - dividerWidth - graphMinimum);
+  const explorer = layout.explorerOpen
+    ? Math.min(explorerMax, Math.max(panelMinimums.explorer, layout.explorerWidth)) : 0;
+  const editorMax = Math.max(0, workspaceWidth - explorer
+    - Number(layout.explorerOpen) * dividerWidth - dividerWidth - graphMinimum);
+  const editor = layout.editorOpen
+    ? Math.min(editorMax, Math.max(panelMinimums.editor, layout.editorWidth)) : 0;
+  return { explorer, editor };
 }
 
 export function panelResizeBounds(panel: Panel, layout: PanelLayout, workspaceWidth: number) {
   const widths = fitPanelWidths(layout, workspaceWidth);
-  const other = panel === "explorer" ? widths.editor : widths.explorer;
-  const handles = (Number(layout.explorerOpen) + Number(layout.editorOpen)) * dividerWidth;
+  const other = panel === "explorer" ? 0 : widths.explorer;
+  const handles = panel === "explorer" ? dividerWidth
+    : (Number(layout.explorerOpen) + 1) * dividerWidth;
   const max = Math.max(0, workspaceWidth - handles - graphMinimum - other);
   return { min: Math.min(panelMinimums[panel], max), max };
 }

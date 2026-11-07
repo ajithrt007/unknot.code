@@ -12,70 +12,145 @@ public static class Program
     public static async Task<int> Main()
     {
         var output = new ProtocolWriter();
-        try
-        {
-            var instance = MSBuildLocator.RegisterDefaults();
-            await output.Send(new { type = "ready", version = 1, sdk = instance.Version.ToString(), framework = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription });
-        }
-        catch (Exception ex)
-        {
-            await output.Send(new { type = "error", version = 1, code = "sdk_missing", message = "Install a compatible .NET SDK (8+). " + ex.Message });
-            return 1;
-        }
+        await EnsureSdkPresentAsync(output);
+
         Task? running = null;
         CancellationTokenSource? cancellation = null;
         string? activeId = null;
-        while (await Console.In.ReadLineAsync() is { } line)
+        bool shutdownRequested = false;
+
+        while (!shutdownRequested && await Console.In.ReadLineAsync() is { } line)
         {
-            WorkerRequest? request;
-            try { request = JsonSerializer.Deserialize<WorkerRequest>(line); }
-            catch (JsonException ex)
-            {
-                await output.Send(new { version = 1, type = "error", code = "invalid_request", message = ex.Message });
-                continue;
-            }
-            if (request is null || request.version != 1) continue;
-            if (request.type == RequestType.Shutdown) break;
+            var request = await ParseRequestOrReportErrorAsync(line, output);
             var currentId = Volatile.Read(ref activeId);
-            if (request.type == RequestType.Cancel)
+
+            switch (request.type)
             {
-                if (request.request_id == currentId) cancellation?.Cancel();
-                continue;
+                case RequestType.Shutdown:
+                    shutdownRequested = true;
+                    break;
+
+                case RequestType.Cancel:
+                    if (request.request_id == currentId)
+                        cancellation?.Cancel();
+                    else
+                        await output.Send(
+                            ResponseType.Error,
+                            requestId: request.request_id,
+                            projectId: request.project_id,
+                            code: ErrorCode.InvalidRequest,
+                            message: $"Request not available to cancel.");
+                    break;
+
+                case RequestType.Index:
+                    if ((running is { IsCompleted: false }) && currentId is not null)
+                    {
+                        await output.Send(
+                            ResponseType.Error, 
+                            requestId: request.request_id, 
+                            projectId: request.project_id, 
+                            code: ErrorCode.Busy, 
+                            message: "Only one indexing request may run at a time.");
+                        await running;
+                    }
+                    else
+                    {
+                        cancellation?.Dispose();
+                        cancellation = new CancellationTokenSource();
+                        Volatile.Write(ref activeId, request.request_id);
+                        var token = cancellation.Token;
+
+                        running = Task.Run(() => ProcessRequestAsync(request, output, currentId, token));
+                    }
+
+                    break;
+
+                default:
+                    await output.Send(
+                        ResponseType.Error, 
+                        requestId: request.request_id, 
+                        projectId: request.project_id, 
+                        code: ErrorCode.InvalidRequest, 
+                        message: $"Unknown request type: {request.type}");
+                    break;
             }
-            if (request.type != RequestType.Index) continue;
-            if (running is { IsCompleted: false } && currentId is not null)
-            {
-                await output.Send(new { version = 1, type = "error", request.request_id, request.project_id, code = "busy", message = "Only one indexing request may run at a time." });
-                continue;
-            }
-            if (running is not null) await running;
-            cancellation?.Dispose();
-            cancellation = new CancellationTokenSource();
-            Volatile.Write(ref activeId, request.request_id);
-            var token = cancellation.Token;
-            running = Task.Run(async () =>
-            {
-                try
-                {
-                    var result = await Indexer.Run(request, output, token);
-                    Interlocked.Exchange(ref activeId, null);
-                    await output.Send(new { version = 1, type = "index_complete", request.request_id, request.project_id, result.nodes, result.edges, request.change_seq });
-                }
-                catch (OperationCanceledException)
-                {
-                    Interlocked.Exchange(ref activeId, null);
-                    await output.Send(new { version = 1, type = "error", request.request_id, request.project_id, code = "cancelled", message = "Indexing cancelled." });
-                }
-                catch (Exception ex)
-                {
-                    Interlocked.Exchange(ref activeId, null);
-                    await output.Send(new { version = 1, type = "error", request.request_id, request.project_id, code = "index_failed", message = ex.Message });
-                }
-            });
         }
+        
         cancellation?.Cancel();
         if (running is not null) await running;
         cancellation?.Dispose();
         return 0;
     }
+
+    private static async Task EnsureSdkPresentAsync(ProtocolWriter outputWriter)
+    {
+        try
+        {
+            var instance = MSBuildLocator.RegisterDefaults();
+            await outputWriter.Send(
+                ResponseType.Ready, 
+                sdk: instance.Version.ToString(), 
+                framework: System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription);
+        }
+        catch (InvalidOperationException ex)
+        {
+            await outputWriter.Send(
+                ResponseType.Error, 
+                code: ErrorCode.SdkMissing, 
+                message: "Install a compatible .NET SDK (8+). " + ex.Message);
+            throw;
+        }
+    }
+
+    private static async Task<WorkerRequest> ParseRequestOrReportErrorAsync(string line, ProtocolWriter output)
+    {
+        try
+        {
+            var request = JsonSerializer.Deserialize<WorkerRequest>(line);
+            if (request is null || request.version != 1) throw new JsonException("Invalid request format.");
+            return request;
+        }
+        catch (JsonException ex)
+        {
+            await output.Send(ResponseType.Error, code: ErrorCode.InvalidRequest, message: ex.Message);
+            throw;
+        }
+    }
+
+    private static async Task ProcessRequestAsync(WorkerRequest request, ProtocolWriter output, string? activeId, CancellationToken token)
+    {
+        try
+        {
+            var result = await Indexer.Run(request, output, token);
+            Interlocked.Exchange(ref activeId, null);
+            await output.Send(
+                ResponseType.IndexComplete, 
+                requestId: request.request_id, 
+                projectId: request.project_id, 
+                nodes: result.nodes, 
+                edges: result.edges, 
+                changeSeq: request.change_seq);
+        }
+        catch (OperationCanceledException)
+        {
+            Interlocked.Exchange(ref activeId, null);
+            await output.Send(
+                ResponseType.Error, 
+                requestId: request.request_id, 
+                projectId: request.project_id, 
+                code: ErrorCode.Cancelled, 
+                message: "Indexing cancelled.");
+        }
+        catch (Exception ex)
+        {
+            Interlocked.Exchange(ref activeId, null);
+            await output.Send(
+                ResponseType.Error, 
+                requestId: request.request_id, 
+                projectId: request.project_id, 
+                code: ErrorCode.IndexFailed, 
+                message: ex.Message);
+        }
+    }
+
 }

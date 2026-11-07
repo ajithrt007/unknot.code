@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { GraphView } from "./GraphView";
+import { ExecutionFlowView } from "./ExecutionFlowView";
+import type { SourceLocation } from "../domain/method";
 import { ClassExplorer } from "./ClassExplorer";
 import { MethodEditor } from "./MethodEditor";
 import { SearchPalette } from "./SearchPalette";
@@ -16,18 +18,22 @@ const searchShortcutLabel =
 
 export function ProjectWorkspace({
   tab,
+  aiEnabled,
   layout,
   onTogglePanel,
   onResizePanel,
+  onViewChange,
   onSelect,
   onSave,
   onDraft,
   onReloadSource,
 }: {
   tab: ProjectTab;
+  aiEnabled: boolean;
   layout: PanelLayout;
   onTogglePanel: (panel: Panel) => void;
   onResizePanel: (panel: Panel, width: number) => void;
+  onViewChange: (view: ProjectTab["view"]) => void;
   onSelect: (id: string | null, intent: NavigationIntent) => Promise<boolean>;
   onSave: (methodId: string, code: string) => Promise<void>;
   onDraft: (methodId: string, code: string) => void;
@@ -37,6 +43,7 @@ export function ProjectWorkspace({
     ? (tab.loaded.graph.methods[tab.selectedId] ?? null)
     : null;
   const [searchOpen, setSearchOpen] = useState(false);
+  const [reveal, setReveal] = useState<{ methodId: string; revision: string; location: SourceLocation; nonce: number } | null>(null);
   const container = useRef<HTMLElement>(null);
   const [workspaceWidth, setWorkspaceWidth] = useState(0);
   const [dragLayout, setDragLayout] = useState<PanelLayout | null>(null);
@@ -53,10 +60,6 @@ export function ProjectWorkspace({
   }, []);
 
   const commitResize = (panel: Panel, width: number) => {
-    // At a constrained window size, pin the other visible panel to its rendered
-    // width so finishing a drag does not immediately redistribute both panels.
-    const other = panel === "explorer" ? "editor" : "explorer";
-    if (layout[`${other}Open`]) onResizePanel(other, widths[other]);
     onResizePanel(panel, width);
     setDragLayout(null);
   };
@@ -135,6 +138,7 @@ export function ProjectWorkspace({
       </div>
       {divider("explorer")}
       <main className="project-workspace__graph">
+        <div className="workspace-graph-surface" hidden={tab.view !== "default"}>
         <GraphView
           projectId={tab.loaded.project_id}
           graph={tab.loaded.graph}
@@ -142,6 +146,16 @@ export function ProjectWorkspace({
           onSelect={id => { void onSelect(id, { kind: "traverse" }); }}
           focusRequest={tab.focusRequest}
         />
+        </div>
+        {tab.view === "execution" && <ExecutionFlowView
+          projectId={tab.id} methodId={tab.selectedId} revision={tab.loaded.revision} source={tab.source}
+          pending={tab.loading || tab.draft !== null || focusedId !== tab.selectedId}
+          onNavigate={id => { void onSelect(id, { kind: "traverse" }); }}
+          onReveal={location => {
+            if (!layout.editorOpen) onTogglePanel("editor");
+            if (tab.selectedId) setReveal(current => ({ methodId: tab.selectedId!, revision: tab.loaded.revision, location, nonce: (current?.nonce ?? 0) + 1 }));
+          }}
+        />}
         {tab.loading && (
           <div className="refresh-indicator">Refreshing graph…</div>
         )}
@@ -150,9 +164,15 @@ export function ProjectWorkspace({
       {divider("editor")}
       <div id="editor-panel" className="workspace-panel workspace-panel--editor" hidden={!layout.editorOpen}>
         <MethodEditor
+          onNavigate={id => { void onSelect(id, { kind: "traverse" }); }}
+          aiEnabled={aiEnabled}
           method={selected}
           source={tab.source}
           projectId={tab.id}
+          revision={tab.loaded.revision}
+          explanationReady={focusedId === tab.selectedId && !tab.loading}
+          visible={layout.editorOpen}
+          reveal={reveal?.methodId === tab.selectedId && reveal.revision === tab.loaded.revision && tab.draft === null ? reveal : null}
           draft={tab.draft}
           onDraft={(code) => onDraft(selected!.id, code)}
           onReload={() => onReloadSource(selected!.id)}
@@ -169,6 +189,13 @@ export function ProjectWorkspace({
         >‹›</button>
         <TraversalBreadcrumbs trail={tab.breadcrumbs}
           onPick={(id, index) => { void onSelect(id, { kind: "breadcrumb", index }); }} />
+        <label className="view-picker">View
+          <select aria-label="View" value={tab.view} onChange={event => onViewChange(event.target.value as ProjectTab["view"])}>
+            <option value="default">Default</option>
+            <option value="diff" disabled>Diff view</option>
+            <option value="execution">Code execution flow view</option>
+          </select>
+        </label>
         <button
           title={`Search methods (${searchShortcutLabel})`}
           onClick={() => setSearchOpen(true)}

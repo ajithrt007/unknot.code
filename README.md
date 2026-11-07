@@ -1,4 +1,4 @@
-# CodeGraph
+# UnKnot Code
 
 An Electron desktop app for exploring C# method calls. React/React Flow renders
 the graph, Roslyn analyzes symbols, and SQLite stores the indexed graph locally.
@@ -14,7 +14,7 @@ the graph, Roslyn analyzes symbols, and SQLite stores the indexed graph locally.
 
 ```sh
 ./scripts/run-local.sh                         # build, stage, launch development
-./scripts/run-local.sh --rebuild-bridge --check-only
+./scripts/run-local.sh --check-only
 ./scripts/build-roslyn-bridge.sh osx-arm64     # publish both worker variants
 ./scripts/collect-roslyn-bridge.sh osx-arm64   # stage both for packaging
 
@@ -29,6 +29,8 @@ bun run dist                                  # installer; stage workers first
 `scripts/ensure-native-binding.sh` remains necessary: better-sqlite3 must match
 Electron's Node ABI. Local-run invokes it and verifies an in-memory DB before
 launching. Published worker bundles and local databases are gitignored.
+Each local run saves console output to `logs/run-local/<timestamp>-<pid>.log`
+(gitignored), with timestamped step progress, durations, and failure exit codes.
 
 ## Architecture and indexing
 
@@ -97,7 +99,8 @@ never downloads the full project graph. Explorer classes load their methods only
 when expanded. Source search uses indexed method spans; completion suggests method
 names from SQLite, not semantic IntelliSense.
 
-All commands use `codegraph:`; renderer access is centralized in `src/api/client.ts`.
+Graph commands use `codegraph:`; experimental explanation commands use
+`unknot-code:`. Renderer access is centralized in `src/api/client.ts`.
 
 | Commands | Why they exist |
 | --- | --- |
@@ -149,3 +152,80 @@ project references, duplicate signatures, multi-targeting and incremental change
 Implementation phases: worker packaging/protocol → MSBuild solution indexing →
 generic revision storage → Electron scheduler/IPC → lazy renderer queries → tests
 and documentation. See `electron/`, `packages/roslyn-bridge/`, `src/` and `tests/`.
+
+## Experimental local explanations
+
+UnKnot Code can explain a selected method above its code and explain highlighted
+code in a tooltip after the selection remains unchanged for one second. This is
+an opt-in local experiment. In the fixed Settings tab, turn on **AI features**
+to enable method summaries and selection tooltips. It defaults to off and your
+choice is saved between launches. Turning it off hides explanations, cancels
+pending work, and stops the local server. Downloaded files stay on disk for reuse.
+
+When enabled, the app automatically downloads missing **llama.cpp b11429** runtime
+files and **Qwen2.5-Coder 1.5B Instruct Q4_K_M** weights (about 1.1 GB). Setup runs
+in the background and its progress appears in Settings. Settings shows the
+estimated installed footprint, additional free disk space required, and available
+space before downloading. The free-space requirement includes missing downloads,
+runtime extraction, and 256 MiB of headroom. Insufficient or unqueryable space
+blocks downloads; free space or correct access to the installation drive, then
+choose **Retry setup**. This measures disk storage, not available RAM.
+
+Downloads are pinned and checksum-verified, with platform-specific runtime
+libraries kept together. Managed files live under Electron's userData directory
+in `ai/`; they are not bundled with installers. Network failures and app shutdown
+retain resumable partial downloads, including when AI is turned off. Enabling AI
+again reuses completed files and resumes interrupted downloads. To reclaim disk
+space, choose **Clear files** beside **Clear local AI files** in Settings. This
+turns AI off, stops the server and downloads, and removes completed and partial
+managed files. Enabling AI after clearing downloads them again. Cleanup failures
+appear in Settings with a retry action.
+
+Runtime installation supports Apple Silicon, Intel Mac, Windows x64, and Linux
+x64. The app manages the runtime and model together; no local paths, environment
+variables, or manual installation are required. Legacy runtime/model path
+overrides are ignored. After the initial download, enabled installations can be
+reused offline across application restarts. Other platforms do not currently
+support local AI.
+
+After setup completes, the first explanation starts one app-owned loopback
+server. Its model remains loaded until AI is disabled or the application quits
+(closing the window on macOS does not quit).
+Apple Silicon uses Metal; other platforms initially use CPU inference. Startup
+can take up to 60 seconds, and individual requests time out after 30 seconds.
+No source is sent to remote services and prompts are not logged or persisted.
+
+Method explanations include the method source and the complete focus graph.
+Selection explanations include the complete containing file. The 8K context
+budget includes instructions and output; oversized context is rejected rather
+than silently shortened. Explanations contain two short sentences, which may
+wrap visually in narrow panels. Changes to selection, source, or navigation
+cancel obsolete work; Escape dismisses a selection tooltip. Failed method
+requests can be retried with the “Retry explanation” button.
+
+Local explanations can miss subtle control flow, side effects, or external-call
+behavior and require review against the source. Memory depends on the model,
+context, and backend. To evaluate a real setup,
+record cold-start time, warm explanation time, and the llama-server process's
+peak memory while navigating `examples/OrderSystem`, then check its summaries
+against method bodies and selected branches/calls. Runtime/model assets are
+not included in installers or committed to the repository.
+
+A historical Apple Silicon smoke run with llama.cpp v0.6.0 and the smaller 0.5B model
+returned responses through both explanation paths, using roughly 728 MiB of
+server RSS after the requests. This is a single warm-cache sample, not peak
+memory or a performance guarantee. The model sometimes confused the highlighted
+statement with other file content or produced unhelpful sentences; valid JSON
+does not establish explanation accuracy.
+
+## CI, releases, and application updates
+
+GitHub Actions tests and packages macOS (Apple Silicon and Intel), Windows x64,
+and Linux x64. Version-tag pushes create a draft release after every platform
+succeeds. Installed apps support private GitHub update checks and downloads using
+a read-access token supplied separately by each installation; restarting installs
+a downloaded update. macOS automatic installation requires code signing.
+
+See [the release guide](docs/RELEASING.md) for version tags, signing secrets,
+artifact formats, token configuration, and publishing drafts. The first release
+with the native updater is `3.3.0`; development builds do not check the feed.

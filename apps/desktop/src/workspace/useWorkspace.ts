@@ -10,6 +10,7 @@ export interface ProjectTab {
   draft: string | null;
   breadcrumbs: BreadcrumbEntry[];
   focusRequest: { id: string; nonce: number } | null;
+  view: "default" | "execution";
 }
 export interface OpenLogLine { time: string; text: string }
 const key = (id: string) => `codegraph:lastSelected:${id}`;
@@ -38,7 +39,7 @@ export function useWorkspace() {
   const appendLog = useCallback((text: string) => setOpenLog(lines => [...lines.slice(-199), { time: new Date().toLocaleTimeString(), text }]), []);
   const reloadProjects = useCallback(() => backend.listProjects().then(setProjects).catch(() => undefined), []);
   useEffect(() => { void reloadProjects(); }, [reloadProjects]);
-  useEffect(() => { void backend.setActiveProject(activeTab === "projects" ? null : activeTab).catch(() => undefined); }, [activeTab]);
+  useEffect(() => { void backend.setActiveProject(["projects", "settings"].includes(activeTab) ? null : activeTab).catch(() => undefined); }, [activeTab]);
   useEffect(() => backend.onLoadProgress(progress => {
     if (openingTarget.current !== progress.target) return;
     appendLog(progress.detail); setOpenProgress(progress);
@@ -146,7 +147,7 @@ export function useWorkspace() {
       const title = loaded.source_path.split(/[\\/]/).pop()?.replace(/\.(sln|csproj)$/i, "") || "Project";
       return [...current, { id: loaded.project_id, title, loaded, selectedId: null, source: null,
         loading: ["queued", "indexing"].includes(loaded.status), error: loaded.error, draft: null,
-        breadcrumbs: [], focusRequest: null }];
+        breadcrumbs: [], focusRequest: null, view: "default" }];
     });
     setActiveTab(loaded.project_id);
     const id = stored(loaded.project_id);
@@ -214,6 +215,9 @@ export function useWorkspace() {
     try { await operation; } finally { if (saves.current.get(key) === operation) saves.current.delete(key); }
   }, []);
   const dismissOpenLog = useCallback(() => { setOpenLog([]); setOpenProgress(null); setOpenFailed(false); }, []);
+  const setView = useCallback((projectId: string, view: ProjectTab["view"]) => {
+    setTabs(current => current.map(tab => tab.id === projectId ? { ...tab, view } : tab));
+  }, []);
   return { projects, tabs, activeTab, opening, openLog, openProgress, openFailed, setActiveTab,
-    openPath, openRecent, closeTab, deleteProject, dismissOpenLog, select, saveSource, changeDraft, reloadSource };
+    openPath, openRecent, closeTab, deleteProject, dismissOpenLog, select, saveSource, changeDraft, reloadSource, setView };
 }

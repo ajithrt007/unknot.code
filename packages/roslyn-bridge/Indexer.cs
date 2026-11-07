@@ -1,15 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
-using System.Text.RegularExpressions;
-using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.CodeAnalysis.Text;
 using CodeGraph.RoslynBridge.Analysis;
 using CodeGraph.RoslynBridge.Models;
@@ -20,24 +16,13 @@ internal static class Indexer
 {
     public static async Task<(int nodes, int edges)> Run(WorkerRequest request, ProtocolWriter output, CancellationToken token)
     {
-        var inputs = Discover(request.root_path);
-        var loaded = await LoadWithRestore(inputs, request, output, token);
+        var inputs = Utils.Discover(request.root_path);
+        var loaded = await WorkspaceLoader.LoadWithRestore(inputs, request, output, token);
         using var workspace = loaded.workspace;
         var solution = loaded.solution;
         var projects = solution.Projects.Where(p => p.Language == LanguageNames.CSharp).ToList();
         var dependencyGraph = solution.GetProjectDependencyGraph();
-        var affected = new HashSet<ProjectId>();
-        if (!request.full_index)
-        {
-            foreach (var project in projects)
-                if (project.Documents.Any(d => request.changed_paths.Any(f => SamePath(d.FilePath, f))))
-                {
-                    affected.Add(project.Id);
-                    affected.UnionWith(dependencyGraph.GetProjectsThatTransitivelyDependOnThisProject(project.Id));
-                }
-        }
-        // Unknown paths mean ownership may have changed; rebuild conservatively.
-        if (request.full_index || affected.Count == 0) affected.UnionWith(projects.Select(p => p.Id));
+        var affected = GetAffectedProjects(solution, projects, request, token);
         var baseDir = Directory.Exists(request.root_path) ? Path.GetFullPath(request.root_path) : Path.GetDirectoryName(Path.GetFullPath(request.root_path))!;
         var scopes = projects.ToDictionary(p => p.Id, p => Scope(p, baseDir));
         var catalog = new Dictionary<string, List<(ProjectId project, string id)>>();
@@ -45,7 +30,9 @@ internal static class Indexer
         var types = new List<RuntimeConnections.TypeDeclaration>();
         var nodeProjects = new Dictionary<string, ProjectId>();
         var dependencies = projects.ToDictionary(p => p.Id, p => dependencyGraph.GetProjectsThatThisProjectTransitivelyDependsOn(p.Id).ToHashSet());
+
         bool Visible(ProjectId from, ProjectId target) => from == target || dependencies[from].Contains(target);
+        
         void Register(IMethodSymbol symbol, ProjectId project, string nodeId)
         {
             var key = SymbolKey(symbol);
@@ -53,6 +40,7 @@ internal static class Indexer
             if (!declarations.Any(d => d.project == project && d.id == nodeId)) declarations.Add((project, nodeId));
             nodeProjects[nodeId] = project;
         }
+        
         string? Resolve(IMethodSymbol symbol, ProjectId from)
         {
             if (!catalog.TryGetValue(SymbolKey(symbol), out var declarations)) return null;
@@ -61,6 +49,7 @@ internal static class Indexer
             if (SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, compilations[from].Assembly) && local.Count == 1) candidates = local;
             return candidates.Count == 1 ? candidates[0].id : null;
         }
+
         var nodes = 0;
         var edges = 0;
         // First register all declarations, including unmodified scopes, so references
@@ -72,19 +61,23 @@ internal static class Indexer
             var compilation = await project.GetCompilationAsync(token) ?? throw new InvalidOperationException($"No compilation for {project.Name}");
             compilations[id] = compilation;
             var seenTypes = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+
             foreach (var tree in compilation.SyntaxTrees)
             {
                 token.ThrowIfCancellationRequested();
                 var model = compilation.GetSemanticModel(tree);
                 var root = await tree.GetRootAsync(token);
+
                 foreach (var declaration in root.DescendantNodes().OfType<BaseTypeDeclarationSyntax>())
                     if (model.GetDeclaredSymbol(declaration, token) is INamedTypeSymbol type && seenTypes.Add(type))
                         types.Add(new(id, type));
+
                 foreach (var member in root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>())
                 {
                     if (model.GetDeclaredSymbol(member, token) is not IMethodSymbol symbol || symbol.IsImplicitlyDeclared) continue;
                     Register(symbol, id, "csharp:" + scopes[id] + ":" + Signature(symbol));
                 }
+
                 if (TopLevelSpan(root) is not null && compilation.GetEntryPoint(token) is { } entry)
                     Register(entry, id, EntryPointId(scopes[id]));
             }
@@ -94,25 +87,26 @@ internal static class Indexer
         // to its implementation). An edit can remove/replace such a link, so refresh
         // all scopes when these dependencies exist; restore only when dependency loading requires it.
         if (!request.full_index && runtime.HasConnections) affected.UnionWith(projects.Select(p => p.Id));
-        await output.Send(new
-        {
-            version = 1, type = "index_started", request.request_id, request.project_id,
-            affected_scopes = affected.Where(scopes.ContainsKey).Select(id => scopes[id]).ToArray(),
-            all_scopes = scopes.Values.ToArray(),
-            watch_roots = projects.Select(p => Path.GetDirectoryName(p.FilePath!)!)
+        
+        await output.Send(ResponseType.IndexStarted, requestId: request.request_id, projectId: request.project_id,
+            affectedScopes: affected.Where(scopes.ContainsKey).Select(id => scopes[id]).ToArray(),
+            allScopes: scopes.Values.ToArray(),
+            watchRoots: projects.Select(p => Path.GetDirectoryName(p.FilePath!)!)
                 .Concat(projects.SelectMany(p => p.Documents).Where(d => !string.IsNullOrEmpty(d.FilePath)).Select(d => Path.GetDirectoryName(d.FilePath!)!))
-                .Distinct().ToArray()
-        });
+                .Distinct().ToArray());
+        
         foreach (var project in projects.Where(p => affected.Contains(p.Id)))
         {
             var id = project.Id;
             var compilation = compilations[id];
+
             foreach (var tree in compilation.SyntaxTrees)
             {
                 token.ThrowIfCancellationRequested();
                 var model = compilation.GetSemanticModel(tree);
                 var root = await tree.GetRootAsync(token);
                 var fileNodes = new List<IndexedNode>();
+
                 foreach (var member in root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>())
                 {
                     if (model.GetDeclaredSymbol(member, token) is not IMethodSymbol symbol || symbol.IsImplicitlyDeclared) continue;
@@ -123,8 +117,11 @@ internal static class Indexer
                         id = nodeId, name = dto.name, arguments = dto.arguments, display_name = dto.display_name,
                         fully_qualified_name = dto.fully_qualified_name, containing_type = dto.containing_type,
                         file_path = dto.file_path, location = dto.location, source_text = member.ToString(),
+                        editor_metadata = EditorSemantics.Build(root, member.Span, model, method => Resolve(method, id), token),
+                        execution_flow = ExecutionFlowBuilder.Build(member, model, method => Resolve(method, id), token),
                     });
                 }
+
                 if (TopLevelSpan(root) is { } span && compilation.GetEntryPoint(token) is { } entry)
                 {
                     var dto = MethodRenderer.ToMethodDto(entry, EntryPointId(scopes[id]), tree.FilePath, Location.Create(tree, span));
@@ -134,28 +131,36 @@ internal static class Indexer
                         fully_qualified_name = entry.ContainingType.ToDisplayString() + ".Main (top-level)",
                         containing_type = entry.ContainingType.ToDisplayString(), file_path = dto.file_path,
                         location = dto.location, source_text = (await tree.GetTextAsync(token)).ToString(span),
+                        editor_metadata = EditorSemantics.Build(root, span, model, method => Resolve(method, id), token),
+                        execution_flow = ExecutionFlowBuilder.Build(root, model, method => Resolve(method, id), token),
                     });
                 }
                 nodes += fileNodes.Count;
-                if (fileNodes.Count > 0) await output.Batch(request, "node_batch", scopes[id], fileNodes);
+
+                if (fileNodes.Count > 0) await output.Batch(request, ResponseType.NodeBatch, scopes[id], fileNodes);
             }
         }
+
         foreach (var id in dependencyGraph.GetTopologicallySortedProjects(token))
         {
             var project = solution.GetProject(id);
+
             if (project is null || !affected.Contains(id) || !scopes.ContainsKey(id)) continue;
             var compilation = compilations[id];
             var emitted = new HashSet<(string source, string target, string kind)>();
+            
             foreach (var (source, targets) in runtime.Implementations.Where(pair => nodeProjects[pair.Key] == id))
                 foreach (var target in targets) emitted.Add((source, target, "implements"));
             edges += emitted.Count;
-            await output.Batch(request, "edge_batch", scopes[id], emitted.Select(e => new { e.source, e.target, e.kind }));
+            await output.Batch(request, ResponseType.EdgeBatch, scopes[id], emitted.Select(e => new { e.source, e.target, e.kind }));
+            
             foreach (var tree in compilation.SyntaxTrees)
             {
                 token.ThrowIfCancellationRequested();
                 var model = compilation.GetSemanticModel(tree);
                 var root = await tree.GetRootAsync(token);
                 var fileEdges = new HashSet<(string source, string target, string kind)>();
+                
                 foreach (var call in root.DescendantNodes().Where(n => n is InvocationExpressionSyntax or ObjectCreationExpressionSyntax or ImplicitObjectCreationExpressionSyntax))
                 {
                     var ancestor = call.FirstAncestorOrSelf<BaseMethodDeclarationSyntax>();
@@ -171,182 +176,35 @@ internal static class Indexer
                 fileEdges.ExceptWith(emitted);
                 emitted.UnionWith(fileEdges);
                 edges += fileEdges.Count;
-                await output.Batch(request, "edge_batch", scopes[id], fileEdges.Select(e => new { e.source, e.target, e.kind }));
+                await output.Batch(request, ResponseType.EdgeBatch, scopes[id], fileEdges.Select(e => new { e.source, e.target, e.kind }));
             }
         }
         token.ThrowIfCancellationRequested();
         return (nodes, edges);
     }
 
-    private static string EntryPointId(string scope) => "csharp:" + scope + ":entry-point";
-    private sealed class RestoreRequiredException : Exception
+    private static HashSet<ProjectId> GetAffectedProjects(Solution solution, IEnumerable<Project> projects, WorkerRequest request, CancellationToken token)
     {
-        public RestoreRequiredException(string message, Exception inner) : base(message, inner) { }
-    }
+        var dependencyGraph = solution.GetProjectDependencyGraph();
+        var affected = new HashSet<ProjectId>();
 
-    // Match diagnostic codes rather than localized message text or ordinary C# errors.
-    private static bool RequiresRestore(string message) =>
-        Regex.IsMatch(message, @"\bNETSDK(?:1004|1005|1047|1064)\b", RegexOptions.CultureInvariant);
-
-    private static async Task<(MSBuildWorkspace workspace, Solution solution)> LoadWithRestore(
-        string[] inputs, WorkerRequest request, ProtocolWriter output, CancellationToken token)
-    {
-        try
-        {
-            return await LoadWorkspace(inputs, request, output, token);
-        }
-        catch (RestoreRequiredException ex)
-        {
-            token.ThrowIfCancellationRequested();
-            await output.Send(new { version = 1, type = "progress", request.request_id, request.project_id,
-                stage = "restore", detail = "Dependency loading failed; restoring packages before retrying: " + ex.Message });
-            foreach (var input in inputs)
-            {
-                token.ThrowIfCancellationRequested();
-                await Restore(input, request, output, token);
-            }
-        }
-        // A fresh workspace prevents failed-load state from leaking into the retry.
-        return await LoadWorkspace(inputs, request, output, token);
-    }
-
-    private static async Task<(MSBuildWorkspace workspace, Solution solution)> LoadWorkspace(
-        string[] inputs, WorkerRequest request, ProtocolWriter output, CancellationToken token)
-    {
-        var workspace = MSBuildWorkspace.Create(new Dictionary<string, string>
-        {
-            ["Configuration"] = "Debug", ["Platform"] = "AnyCPU"
-        });
-        workspace.LoadMetadataForReferencedProjects = false;
-        var diagnostics = new List<WorkspaceDiagnostic>();
-        void WorkspaceFailed(WorkspaceDiagnostic diagnostic)
-        {
-            lock (diagnostics) diagnostics.Add(diagnostic);
-        }
-        string[] DependencyFailures()
-        {
-            lock (diagnostics)
-                return diagnostics.Where(d => RequiresRestore(d.Message)).Select(d => d.Message).ToArray();
-        }
-#if NET10_0_OR_GREATER
-        using var registration = workspace.RegisterWorkspaceFailedHandler(e => WorkspaceFailed(e.Diagnostic));
-#else
-        EventHandler<WorkspaceDiagnosticEventArgs> handler = (_, e) => WorkspaceFailed(e.Diagnostic);
-        workspace.WorkspaceFailed += handler;
-#endif
-        try
-        {
-            foreach (var input in inputs)
-            {
-                token.ThrowIfCancellationRequested();
-                await output.Send(new { version = 1, type = "progress", request.request_id, request.project_id,
-                    stage = "load", detail = $"Loading {input}" });
-                if (input.EndsWith(".sln", StringComparison.OrdinalIgnoreCase))
-                    await workspace.OpenSolutionAsync(input, cancellationToken: token);
-                else if (!workspace.CurrentSolution.Projects.Any(p => SamePath(p.FilePath, input)))
-                    await workspace.OpenProjectAsync(input, cancellationToken: token);
-            }
-            token.ThrowIfCancellationRequested();
-            string[] failures;
-            lock (diagnostics)
-                failures = diagnostics.Where(d => d.Kind == WorkspaceDiagnosticKind.Failure || RequiresRestore(d.Message))
-                    .Select(d => d.Message).ToArray();
-            if (failures.Length > 0) throw new InvalidOperationException(string.Join("\n", failures));
-            var solution = SelectFirstFrameworks(workspace.CurrentSolution);
-            foreach (var file in solution.Projects.Where(p => p.Language == LanguageNames.CSharp)
-                .Select(p => p.FilePath).OfType<string>().Distinct())
-            {
-                token.ThrowIfCancellationRequested();
-                await ValidateRestoreAssets(file, token);
-            }
-            if (!solution.Projects.Any(p => p.Language == LanguageNames.CSharp))
-                throw new InvalidOperationException("No C# projects could be loaded.");
-            return (workspace, solution);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException && !token.IsCancellationRequested
-            && (RequiresRestore(ex.ToString()) || DependencyFailures().Length > 0))
-        {
-            var message = string.Join("\n", DependencyFailures().Append(ex.Message).Distinct());
-            workspace.Dispose();
-            throw new RestoreRequiredException(message, ex);
-        }
-        catch
-        {
-            workspace.Dispose();
-            throw;
-        }
-#if !NET10_0_OR_GREATER
-        finally
-        {
-            workspace.WorkspaceFailed -= handler;
-        }
-#endif
-    }
-
-    // Design-time loading can succeed without reporting missing NuGet assets.
-    private static async Task ValidateRestoreAssets(string file, CancellationToken token)
-    {
-        using var collection = new Microsoft.Build.Evaluation.ProjectCollection();
-        var project = collection.LoadProject(file,
-            new Dictionary<string, string> { ["Configuration"] = "Debug", ["Platform"] = "AnyCPU" }, null);
-        var frameworks = project.GetPropertyValue("TargetFrameworks");
-        if (!string.IsNullOrWhiteSpace(frameworks))
-        {
-            project.SetGlobalProperty("TargetFramework", frameworks.Split(';')[0].Trim());
-            project.ReevaluateIfNecessary();
-        }
-        var framework = project.GetPropertyValue("TargetFramework");
-        var assets = project.GetPropertyValue("ProjectAssetsFile");
-        // Legacy projects without restore assets retain their existing load behavior.
-        if (string.IsNullOrWhiteSpace(assets)) return;
-        assets = Path.GetFullPath(assets, Path.GetDirectoryName(file)!);
-        if (!File.Exists(assets))
-        {
-            await EnsureRestoreSdkSupportsTarget(file, project, token);
-            throw new InvalidOperationException($"NETSDK1004: Restore assets not found: {assets}");
-        }
-        using var stream = File.OpenRead(assets);
-        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: token);
-        if (!string.IsNullOrWhiteSpace(framework) && document.RootElement.TryGetProperty("targets", out var targets)
-            && !targets.EnumerateObject().Any(t => t.Name == framework || t.Name.StartsWith(framework + "/", StringComparison.Ordinal)))
-        {
-            await EnsureRestoreSdkSupportsTarget(file, project, token);
-            throw new InvalidOperationException($"NETSDK1005: Restore assets have no target for {framework}: {assets}");
-        }
-        if (document.RootElement.TryGetProperty("libraries", out var libraries)
-            && document.RootElement.TryGetProperty("packageFolders", out var folders))
-        {
-            foreach (var library in libraries.EnumerateObject())
-            {
-                token.ThrowIfCancellationRequested();
-                if (!library.Value.TryGetProperty("type", out var type) || type.GetString() != "package"
-                    || !library.Value.TryGetProperty("path", out var packagePath)) continue;
-                var relative = packagePath.GetString();
-                if (relative is not null && !folders.EnumerateObject().Any(folder =>
-                    Directory.Exists(Path.Combine(Path.GetFullPath(folder.Name, Path.GetDirectoryName(file)!), relative))))
-                    throw new InvalidOperationException($"NETSDK1064: Package not found: {library.Name}");
-            }
-        }
-    }
-
-    private static async Task EnsureRestoreSdkSupportsTarget(string file,
-        Microsoft.Build.Evaluation.Project project, CancellationToken token)
-    {
-        if (project.GetPropertyValue("TargetFrameworkIdentifier") != ".NETCoreApp"
-            || !Version.TryParse(project.GetPropertyValue("TargetFrameworkVersion").TrimStart('v'), out var target)) return;
-        var start = DotnetStartInfo(file);
-        start.ArgumentList.Add("--version");
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not locate a .NET SDK.");
-        using var registration = token.Register(() => { try { process.Kill(entireProcessTree: true); } catch { } });
-        var stdout = process.StandardOutput.ReadToEndAsync(token);
-        var stderr = process.StandardError.ReadToEndAsync(token);
-        await Task.WhenAll(stdout, stderr, process.WaitForExitAsync(token));
         token.ThrowIfCancellationRequested();
-        if (process.ExitCode != 0) throw new InvalidOperationException("Could not select the project's .NET SDK: " + await stderr);
-        var sdkVersion = (await stdout).Trim().Split('-')[0];
-        if (Version.TryParse(sdkVersion, out var sdk) && target > new Version(sdk.Major, sdk.Minor))
-            throw new InvalidOperationException($"Target framework {project.GetPropertyValue("TargetFramework")} is not supported by SDK {sdkVersion}.");
+
+        if (!request.full_index)
+        {
+            foreach (var project in projects)
+                if (project.Documents.Any(d => request.changed_paths.Any(f => Utils.SamePath(d.FilePath, f))))
+                {
+                    affected.Add(project.Id);
+                    affected.UnionWith(dependencyGraph.GetProjectsThatTransitivelyDependOnThisProject(project.Id));
+                }
+        }
+        // Unknown paths mean ownership may have changed; rebuild conservatively.
+        if (request.full_index || affected.Count == 0) affected.UnionWith(projects.Select(p => p.Id));
+        return affected;
     }
+
+    private static string EntryPointId(string scope) => "csharp:" + scope + ":entry-point";
 
     private static TextSpan? TopLevelSpan(SyntaxNode root)
     {
@@ -358,101 +216,10 @@ internal static class Indexer
     private static string Signature(IMethodSymbol symbol) =>
         (symbol.ReducedFrom ?? symbol).OriginalDefinition.GetDocumentationCommentId()
         ?? symbol.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat);
+    
     private static string SymbolKey(IMethodSymbol symbol) => symbol.ContainingAssembly.Identity.ToString() + ":" + Signature(symbol);
+    
     private static string Scope(Microsoft.CodeAnalysis.Project project, string root) =>
-        Path.GetRelativePath(root, project.FilePath!).Replace('\\', '/') + ":" + FirstFramework(project.FilePath!) + ":Debug:AnyCPU";
-    private static bool SamePath(string? a, string b) => a is not null && string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        Path.GetRelativePath(root, project.FilePath!).Replace('\\', '/') + ":" + WorkspaceLoader.FirstFramework(project.FilePath!) + ":Debug:AnyCPU";
 
-    private static string[] Discover(string path)
-    {
-        var full = Path.GetFullPath(path);
-        if (File.Exists(full))
-        {
-            if (full.EndsWith(".sln", StringComparison.OrdinalIgnoreCase) || full.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)) return new[] { full };
-            throw new InvalidOperationException("Open a directory, .sln, or .csproj.");
-        }
-        if (!Directory.Exists(full)) throw new InvalidOperationException($"Path does not exist: {full}");
-        var projects = new List<string>();
-        foreach (var file in Walk(full))
-        {
-            if (file.EndsWith(".sln", StringComparison.OrdinalIgnoreCase)) return new[] { file };
-            if (file.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)) projects.Add(file);
-        }
-        if (projects.Count == 0) throw new InvalidOperationException("No .sln or .csproj found.");
-        return projects.OrderBy(p => p).ToArray();
-    }
-    private static IEnumerable<string> Walk(string dir)
-    {
-        var children = new List<string>();
-        foreach (var entry in Directory.EnumerateFileSystemEntries(dir))
-        {
-            var attributes = File.GetAttributes(entry);
-            if ((attributes & FileAttributes.Directory) == 0)
-            {
-                yield return entry;
-                continue;
-            }
-            if (new[] { ".git", "bin", "obj" }.Contains(Path.GetFileName(entry), StringComparer.OrdinalIgnoreCase)) continue;
-            if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
-            children.Add(entry);
-        }
-        foreach (var child in children)
-            foreach (var file in Walk(child)) yield return file;
-    }
-    // MSBuild evaluates imported/conditional properties, not just raw csproj XML.
-    private static string FirstFramework(string file)
-    {
-        using var collection = new Microsoft.Build.Evaluation.ProjectCollection();
-        var evaluated = collection.LoadProject(file, new Dictionary<string, string> { ["Configuration"] = "Debug", ["Platform"] = "AnyCPU" }, null);
-        var frameworks = evaluated.GetPropertyValue("TargetFrameworks");
-        return (string.IsNullOrWhiteSpace(frameworks) ? evaluated.GetPropertyValue("TargetFramework") : frameworks.Split(';')[0]).Trim();
-    }
-    private static Solution SelectFirstFrameworks(Solution solution)
-    {
-        var replacements = new Dictionary<ProjectId, ProjectId>();
-        foreach (var group in solution.Projects.Where(p => p.Language == LanguageNames.CSharp).GroupBy(p => p.FilePath, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
-        {
-            var variants = group.ToList();
-            if (variants.Count < 2) continue;
-            var framework = FirstFramework(group.Key!);
-            var selected = variants.FirstOrDefault(p => p.Name.EndsWith($"({framework})", StringComparison.Ordinal)
-                || (p.OutputFilePath ?? "").Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Contains(framework));
-            if (selected is null) throw new InvalidOperationException($"Could not select the first target framework {framework} for {group.Key}");
-            foreach (var variant in variants) if (variant.Id != selected.Id) replacements[variant.Id] = selected.Id;
-        }
-        // Keep references pointing at the chosen variant when removing other TFMs.
-        foreach (var project in solution.Projects.ToArray())
-        {
-            if (replacements.ContainsKey(project.Id)) continue;
-            var refs = project.ProjectReferences.Select(r => replacements.TryGetValue(r.ProjectId, out var id)
-                ? new ProjectReference(id, r.Aliases, r.EmbedInteropTypes) : r).Distinct();
-            solution = solution.WithProjectReferences(project.Id, refs);
-        }
-        foreach (var id in replacements.Keys) solution = solution.RemoveProject(id);
-        return solution;
-    }
-    private static ProcessStartInfo DotnetStartInfo(string input)
-    {
-        var start = new ProcessStartInfo("dotnet") { WorkingDirectory = Path.GetDirectoryName(input)!, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
-        // MSBuildLocator configures this worker's SDK. Restore must instead let
-        // dotnet/global.json select the target project's SDK independently.
-        foreach (var variable in new[] { "MSBUILD_EXE_PATH", "MSBuildExtensionsPath", "MSBuildSDKsPath" })
-            start.Environment.Remove(variable);
-        return start;
-    }
-
-    private static async Task Restore(string input, WorkerRequest request, ProtocolWriter output, CancellationToken token)
-    {
-        var start = DotnetStartInfo(input);
-        start.ArgumentList.Add("restore"); start.ArgumentList.Add(input); start.ArgumentList.Add("--verbosity"); start.ArgumentList.Add("minimal");
-        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start dotnet restore. Install a .NET SDK.");
-        using var registration = token.Register(() => { try { process.Kill(entireProcessTree: true); } catch { } });
-        async Task Drain(StreamReader reader)
-        {
-            while (await reader.ReadLineAsync(token) is { } line)
-                await output.Send(new { version = 1, type = "progress", request.request_id, request.project_id, stage = "restore", detail = line });
-        }
-        await Task.WhenAll(Drain(process.StandardOutput), Drain(process.StandardError), process.WaitForExitAsync(token));
-        if (process.ExitCode != 0) throw new InvalidOperationException($"dotnet restore failed for {input}. Check SDK/global.json, package feeds, and network access.");
-    }
 }

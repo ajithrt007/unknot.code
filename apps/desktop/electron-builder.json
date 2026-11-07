@@ -1,6 +1,6 @@
 {
-  "appId": "dev.codegraph.app",
-  "productName": "CodeGraph",
+  "appId": "code.unknot.app",
+  "productName": "UnKnot Code",
   "directories": {
     "output": "release"
   },
@@ -13,7 +13,9 @@
     {
       "from": "resources/roslyn-bridge",
       "to": "roslyn-bridge",
-      "filter": ["**/*"]
+      "filter": [
+        "**/*"
+      ]
     }
   ],
   "asarUnpack": [
@@ -22,15 +24,39 @@
   "mac": {
     "icon": "build/icon.icns",
     "category": "public.app-category.developer-tools",
-    "target": ["dmg", "zip"]
+    "target": [
+      "dmg",
+      "zip"
+    ]
   },
   "win": {
     "icon": "build/icon.ico",
-    "target": ["nsis", "portable"]
+    "target": [
+      "nsis",
+      "portable"
+    ]
   },
   "linux": {
     "icon": "build/icon.png",
     "category": "Development",
-    "target": ["AppImage", "deb"]
+    "target": [
+      "AppImage",
+      "deb"
+    ],
+    "maintainer": "UnKnot Code <ajithrt007@users.noreply.github.com>"
+  },
+  "artifactName": "UnKnot-Code-${version}-${os}-${arch}.${ext}",
+  "publish": {
+    "provider": "github",
+    "owner": "ajithrt007",
+    "repo": "unknot.code",
+    "private": true,
+    "releaseType": "draft"
+  },
+  "nsis": {
+    "artifactName": "UnKnot-Code-${version}-win-${arch}-setup.${ext}"
+  },
+  "portable": {
+    "artifactName": "UnKnot-Code-${version}-win-${arch}-portable.${ext}"
   }
 }

@@ -34,3 +34,6 @@ release/
 # .NET build and publish outputs, including nested example projects
 **/bin/
 **/obj/
+
+# Locally downloaded inference runtime and models
+/.local/llm/

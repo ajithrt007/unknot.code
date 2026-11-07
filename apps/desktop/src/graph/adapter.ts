@@ -6,9 +6,10 @@
 
 import type { CSSProperties } from "react";
 import { graphOps, methodLabel } from "../domain/method";
-import type { Edge, Node } from "reactflow";
-import type { MethodGraph, MethodNode } from "../domain/method";
-import { computeLayeredLayout, relationshipId, type GraphLayout, type NodeSize } from "./layout";
+import { executionHierarchy, groupExecutionFlow } from "../domain/executionFlow";
+import type { Edge, Node, MarkerType } from "reactflow";
+import type { MethodGraph, MethodNode, ExecutionFlow, FlowNode, FlowRegion } from "../domain/method";
+import { computeLayeredLayout, computeCompoundFlowLayout, relationshipId, type GraphLayout, type NodeSize } from "./layout";
 export type { NodeSize } from "./layout";
 
 export interface MethodNodeData extends Record<string, unknown> {
@@ -297,4 +298,59 @@ export function applySelection(
   });
 
   return { nodes: nextNodes, edges: nextEdges };
+}
+
+export const FLOW_COLORS = {
+  normal: "#999999", true: "#4ec98b", false: "#e06c75", selected: "#61afef",
+  loop: "#e5c07b", exception: "#c678dd", endpoint: "#56b6c2",
+} as const;
+
+export interface FlowNodeData extends Record<string, unknown> {
+  node: FlowNode;
+  region?: FlowRegion;
+  outcome?: "true" | "false";
+  canNavigate: boolean;
+  onNavigate: (id: string) => void;
+}
+
+export function toExecutionFlow(flow: ExecutionFlow, canNavigate: boolean, onNavigate: (id: string) => void) {
+  const grouped = groupExecutionFlow(flow);
+  const hierarchy = executionHierarchy(grouped);
+  const layout = computeCompoundFlowLayout(grouped, hierarchy);
+  const loopIds = new Set(grouped.nodes.filter(node => node.kind === "loop").map(node => node.id));
+  const relative = (id: string, parent?: string) => {
+    const point = layout.positions.get(id)!;
+    const origin = parent ? layout.positions.get(parent)! : { x: 0, y: 0 };
+    return { x: point.x - origin.x, y: point.y - origin.y };
+  };
+  const depth = (id: string): number => { const parent = hierarchy.parents.get(id); return parent ? depth(parent) + 1 : 0; };
+  const nodes: Node<FlowNodeData>[] = hierarchy.regions.slice().sort((a, b) => depth(a.id) - depth(b.id)).map(region => ({
+    id: region.id, type: "executionGroup", parentNode: hierarchy.parents.get(region.id),
+    position: relative(region.id, hierarchy.parents.get(region.id)),
+    data: { node: { id: region.id, kind: "code", label: region.label, location: region.location, calls: [] }, region, canNavigate, onNavigate },
+    style: layout.sizes.get(region.id), draggable: false, zIndex: 0,
+    ariaLabel: `${region.kind}: ${region.label}`,
+  }));
+  for (const node of grouped.nodes) {
+    const incoming = grouped.edges.filter(edge => edge.target === node.id && edge.kind !== "exception");
+    const outcome = incoming.length && incoming.every(edge => edge.kind === "true" && !loopIds.has(edge.source)) ? "true"
+      : incoming.length && incoming.every(edge => edge.kind === "false" && !loopIds.has(edge.source)) ? "false" : undefined;
+    nodes.push({ id: node.id, type: "execution", parentNode: hierarchy.owners.get(node.id),
+      position: relative(node.id, hierarchy.owners.get(node.id)),
+      data: { node, outcome, canNavigate, onNavigate }, style: layout.sizes.get(node.id), draggable: false, zIndex: 1,
+      ariaLabel: `${node.kind}: ${node.label}`,
+    });
+  }
+  const edges: Edge[] = grouped.edges.map(edge => {
+    const loop = loopIds.has(edge.source) && (edge.kind === "true" || edge.kind === "false");
+    const color = loop ? FLOW_COLORS.normal : edge.kind === "true" ? FLOW_COLORS.true
+      : edge.kind === "false" ? FLOW_COLORS.false : edge.kind === "exception" ? FLOW_COLORS.exception : FLOW_COLORS.normal;
+    const label = loop ? "" : edge.kind === "true" || edge.kind === "false" ? edge.kind : edge.label;
+    return { ...edge, type: "execution", markerEnd: { type: "arrowclosed" as MarkerType, color },
+      ariaLabel: label || (layout.backEdges.has(edge.id) ? "Repeat loop" : "Continue"), label,
+      data: { points: layout.routes.get(edge.id), color }, zIndex: 2,
+      style: { stroke: color, strokeWidth: 1.5, strokeDasharray: edge.kind === "exception" || layout.backEdges.has(edge.id) ? "5 4" : undefined },
+    };
+  });
+  return { nodes, edges };
 }

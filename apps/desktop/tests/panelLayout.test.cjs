@@ -51,46 +51,29 @@ test("unavailable storage does not prevent reading or writing preferences", () =
   assert.doesNotThrow(() => writePanelLayout(unavailable, defaultPanelLayout));
 });
 
-test("panels shrink proportionally above their minima at 800px", () => {
-  const layout = { ...defaultPanelLayout };
-  const widths = fitPanelWidths(layout, 800);
-  assert.ok(Math.abs(widths.explorer + widths.editor - 548) < 1e-8);
-  assert.ok(widths.explorer >= 180);
-  assert.ok(widths.editor >= 280);
-  assert.ok(Math.abs((widths.explorer - 180) / 90 - (widths.editor - 280) / 250) < 1e-8);
-  assert.deepEqual(layout, defaultPanelLayout);
-  assert.deepEqual(fitPanelWidths(layout, 1280), { explorer: 270, editor: 530 });
-});
-
-test("all visibility combinations leave graph space and hidden panels occupy zero", () => {
-  for (const explorerOpen of [true, false]) {
-    for (const editorOpen of [true, false]) {
-      const layout = { ...defaultPanelLayout, explorerOpen, editorOpen, explorerWidth: 900, editorWidth: 1200 };
-      const widths = fitPanelWidths(layout, 800);
-      const handles = (Number(explorerOpen) + Number(editorOpen)) * dividerWidth;
-      assert.ok(800 - handles - widths.explorer - widths.editor >= graphMinimum - 1e-8);
-      assert.ok(explorerOpen ? widths.explorer >= 180 : widths.explorer === 0);
-      assert.ok(editorOpen ? widths.editor >= 280 : widths.editor === 0);
+test("editor overlay leaves explorer and canvas widths unchanged", () => {
+  for (const workspaceWidth of [500, 800, 1280]) {
+    for (const explorerOpen of [true, false]) {
+      const layout = { ...defaultPanelLayout, explorerOpen };
+      const open = fitPanelWidths(layout, workspaceWidth);
+      const closed = fitPanelWidths({ ...layout, editorOpen: false }, workspaceWidth);
+      const resized = fitPanelWidths({ ...layout, editorWidth: 1200 }, workspaceWidth);
+      assert.equal(open.explorer, closed.explorer);
+      assert.equal(open.explorer, resized.explorer);
+      assert.equal(closed.editor, 0);
+      assert.ok(workspaceWidth - open.explorer - Number(explorerOpen) * dividerWidth >= graphMinimum);
+      assert.ok(workspaceWidth - open.explorer - open.editor
+        - (Number(explorerOpen) + 1) * dividerWidth >= graphMinimum - dividerWidth);
     }
   }
+  assert.deepEqual(fitPanelWidths(defaultPanelLayout, 1280), { explorer: 270, editor: 530 });
 });
 
-test("resize bounds protect the other panel and expand when it is hidden", () => {
-  const widths = fitPanelWidths(defaultPanelLayout, 800);
-  const left = panelResizeBounds("explorer", defaultPanelLayout, 800);
-  const right = panelResizeBounds("editor", defaultPanelLayout, 800);
-  assert.equal(left.min, 180);
-  assert.equal(right.min, 280);
-  assert.ok(Math.abs(left.max + widths.editor + 12 + 240 - 800) < 1e-8);
-  assert.ok(Math.abs(right.max + widths.explorer + 12 + 240 - 800) < 1e-8);
+test("resize bounds preserve graph space without coupling explorer to editor", () => {
+  assert.deepEqual(panelResizeBounds("explorer", defaultPanelLayout, 800), { min: 180, max: 554 });
   assert.deepEqual(panelResizeBounds("explorer", { ...defaultPanelLayout, editorOpen: false }, 800),
     { min: 180, max: 554 });
+  assert.deepEqual(panelResizeBounds("editor", defaultPanelLayout, 800), { min: 278, max: 278 });
   assert.deepEqual(panelResizeBounds("editor", { ...defaultPanelLayout, explorerOpen: false }, 800),
     { min: 280, max: 554 });
-});
-
-test("previews narrower than the panel minima do not overflow", () => {
-  const widths = fitPanelWidths(defaultPanelLayout, 500);
-  assert.ok(widths.explorer >= 0 && widths.editor >= 0);
-  assert.ok(Math.abs(widths.explorer + widths.editor + 12 + 240 - 500) < 1e-8);
 });

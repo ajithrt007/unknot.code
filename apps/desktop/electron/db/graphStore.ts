@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { MethodGraph, MethodNode, SearchMatch } from "../types";
+import type { MethodGraph, MethodNode, SearchMatch, EditorMetadata, MethodFlow } from "../types";
 import type { IndexEvent, IndexedNode } from "../workerProtocol";
 import { FocusGraphCache } from "./focusGraphCache";
 
@@ -11,6 +11,12 @@ const active = `WITH active AS (SELECT s.key scope_key, s.value revision
   FROM projects p, json_each(p.active_scopes) s WHERE p.id = @project),
   n AS (SELECT n.* FROM nodes n JOIN active a USING(scope_key, revision) WHERE n.project_id = @project),
   e AS (SELECT e.* FROM edges e JOIN active a USING(scope_key, revision) WHERE e.project_id = @project)`;
+
+// Editor metadata stays in storage and source responses, never graph/search payloads.
+function publicNode(data: string): MethodNode {
+  const { editor_metadata: _metadata, execution_flow: _flow, ...node } = JSON.parse(data);
+  return node;
+}
 
 export class GraphStore {
   private focusCache: FocusGraphCache;
@@ -85,16 +91,24 @@ export class GraphStore {
   node(project: string, id: string): MethodNode {
     const row = this.sqlite.prepare(`${active} SELECT data FROM n WHERE id = @id LIMIT 1`).get({ project, id }) as { data: string } | undefined;
     if (!row) throw new Error(`method not found: ${id}`);
-    return JSON.parse(row.data);
+    return publicNode(row.data);
   }
-  source(project: string, id: string): { method: MethodNode; text: string } {
+  source(project: string, id: string): { method: MethodNode; text: string; editor_metadata?: EditorMetadata } {
     const row = this.sqlite.prepare(`${active} SELECT data,source_text FROM n WHERE id = @id LIMIT 1`).get({ project, id }) as { data: string; source_text: string } | undefined;
     if (!row) throw new Error(`method not found: ${id}`);
-    return { method: JSON.parse(row.data), text: row.source_text };
+    return { method: publicNode(row.data), text: row.source_text, editor_metadata: JSON.parse(row.data).editor_metadata };
+  }
+  methodFlow(project: string, id: string, revision: string): MethodFlow {
+    // All queries execute serially in the database worker, so this reads one active snapshot.
+    if (this.state(project).revision !== revision) throw new Error("Analysis changed. Wait for the workspace to refresh.");
+    const row = this.sqlite.prepare(`${active} SELECT data,source_text FROM n WHERE id = @id LIMIT 1`).get({ project, id }) as { data: string; source_text: string } | undefined;
+    if (!row) throw new Error(`method not found: ${id}`);
+    const node = JSON.parse(row.data);
+    return { method_id: id, revision, source_text: row.source_text, location: node.location, flow: node.execution_flow?.version === 1 ? node.execution_flow : null };
   }
   roots(project: string): MethodGraph {
     const rows = this.sqlite.prepare(`${active} SELECT data FROM n WHERE NOT EXISTS (SELECT 1 FROM e WHERE e.target = n.id) ORDER BY name COLLATE NOCASE, display_name, id`).all({ project }) as { data: string }[];
-    return { methods: Object.fromEntries(rows.map(r => { const n = JSON.parse(r.data) as MethodNode; return [n.id, n]; })), edges: [] };
+    return { methods: Object.fromEntries(rows.map(r => { const n = publicNode(r.data); return [n.id, n]; })), edges: [] };
   }
   focus(project: string, id: string): MethodGraph {
     const revision = this.state(project).revision;
@@ -106,7 +120,7 @@ export class GraphStore {
       visible(id) AS (SELECT id FROM callers UNION SELECT target FROM e WHERE source = @id)`;
     const rows = this.sqlite.prepare(`${cte} SELECT data FROM n JOIN visible USING(id)`).all({ project, id }) as { data: string }[];
     const edges = this.sqlite.prepare(`${cte} SELECT DISTINCT source,target,kind FROM e WHERE source IN (SELECT id FROM visible) AND target IN (SELECT id FROM visible)`).all({ project, id }) as MethodGraph["edges"];
-    const graph = { methods: Object.fromEntries(rows.map(r => { const n = JSON.parse(r.data) as MethodNode; return [n.id, n]; })), edges };
+    const graph = { methods: Object.fromEntries(rows.map(r => { const n = publicNode(r.data); return [n.id, n]; })), edges };
     this.focusCache.set(project, revision, id, graph);
     return graph;
   }
@@ -115,18 +129,18 @@ export class GraphStore {
   }
   methods(project: string, classId: string): MethodNode[] {
     const rows = this.sqlite.prepare(`${active} SELECT data FROM n WHERE scope_key || ':' || containing_type = @classId ORDER BY display_name COLLATE NOCASE`).all({ project, classId }) as { data: string }[];
-    return rows.map(r => JSON.parse(r.data));
+    return rows.map(r => publicNode(r.data));
   }
   symbols(project: string, query: string, prefix = false): MethodNode[] {
     const rows = this.sqlite.prepare(`${active} SELECT data FROM n WHERE ${prefix ? "instr(lower(name), lower(@query)) = 1" : "instr(lower(display_name || ' ' || containing_type), lower(@query)) > 0"} ORDER BY name COLLATE NOCASE LIMIT 100`).all({ project, query }) as { data: string }[];
-    return rows.map(r => JSON.parse(r.data));
+    return rows.map(r => publicNode(r.data));
   }
   search(project: string, query: string): SearchMatch[] {
     if (!query.trim()) return [];
     const rows = this.sqlite.prepare(`${active} SELECT data,source_text FROM n WHERE instr(lower(source_text), lower(@query)) > 0 ORDER BY display_name COLLATE NOCASE`).iterate({ project, query: query.trim() }) as Iterable<{ data: string; source_text: string }>;
     const results: SearchMatch[] = [];
     for (const row of rows) {
-      const method = JSON.parse(row.data) as MethodNode;
+      const method = publicNode(row.data);
       let matches = 0;
       for (const [i, line] of row.source_text.split(/\r?\n/).entries()) {
         if (!line.toLowerCase().includes(query.trim().toLowerCase())) continue;

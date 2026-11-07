@@ -37,7 +37,9 @@ internal sealed class RuntimeConnections
         this.resolveMethod = resolveMethod;
         this.visible = visible;
         this.token = token;
+
         foreach (var (id, compilation) in compilations)
+
             foreach (var tree in compilation.SyntaxTrees)
             {
                 token.ThrowIfCancellationRequested();
@@ -48,7 +50,9 @@ internal sealed class RuntimeConnections
                     RegisterServices(call, model, id);
                 }
             }
+
         foreach (var type in types.Where(t => !t.Symbol.IsAbstract && t.Symbol.TypeKind is TypeKind.Class or TypeKind.Struct))
+            
             foreach (var contract in type.Symbol.AllInterfaces)
             {
                 token.ThrowIfCancellationRequested();
@@ -56,13 +60,17 @@ internal sealed class RuntimeConnections
                 var registered = registrations.GetValueOrDefault(service);
                 var include = registered is null || unknownRegistrations.Contains(service)
                     || registered.Contains(ScopedType(type.Project, type.Symbol));
+                
                 foreach (var member in contract.GetMembers().OfType<IMethodSymbol>())
                 {
                     if (type.Symbol.FindImplementationForInterfaceMember(member) is not IMethodSymbol implementation || implementation.IsAbstract) continue;
                     var target = resolveMethod(implementation, type.Project);
+                    
                     if (target is null) continue; // Inherited library implementations have no source node.
                     var source = resolveMethod(member, type.Project);
+                    
                     if (include && source is not null && source != target) Add(Implementations, source, target);
+                    
                     if (IsMediatR(contract, "IRequestHandler") && member.Name == "Handle"
                         && contract.TypeArguments[0] is INamedTypeSymbol request)
                         Add(handlers, TypeId(request, type.Project), target);
@@ -76,56 +84,87 @@ internal sealed class RuntimeConnections
             || operation.TargetMethod.Name != "Send"
             || !(IsMediatR(operation.TargetMethod.ContainingType, "ISender")
                 || IsMediatR(operation.TargetMethod.ContainingType, "IMediator"))) return Array.Empty<string>();
+        
         var request = operation.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == 0)?.Value;
+        
         while (request is IConversionOperation conversion) request = conversion.Operand;
+
         // A request-typed parameter/new expression is knowable; an object/interface
         // variable whose runtime type is unknown must not connect to every handler.
         if (request?.Type is not INamedTypeSymbol type || type.TypeKind is not (TypeKind.Class or TypeKind.Struct)) return Array.Empty<string>();
+        
         return handlers.TryGetValue(TypeId(type, project), out var targets) ? targets : Array.Empty<string>();
     }
 
     private void RegisterServices(InvocationExpressionSyntax call, SemanticModel model, ProjectId project)
     {
         if (model.GetOperation(call, token) is not IInvocationOperation operation) return;
+
         var method = operation.TargetMethod.ReducedFrom ?? operation.TargetMethod;
+
         if (method.ContainingNamespace.ToDisplayString() is not ("Microsoft.Extensions.DependencyInjection" or "Microsoft.Extensions.DependencyInjection.Extensions")
-            || method.Name is not ("AddScoped" or "AddTransient" or "AddSingleton" or "TryAddScoped" or "TryAddTransient" or "TryAddSingleton")) return;
+            || method.Name is not ("AddScoped" or "AddTransient" or "AddSingleton" or "TryAddScoped" or "TryAddTransient" or "TryAddSingleton")) 
+            return;
+
         INamedTypeSymbol? service = null, implementation = null;
+
         if (method.TypeArguments.Length > 0)
         {
             service = method.TypeArguments[0] as INamedTypeSymbol;
-            if (method.TypeArguments.Length == 2) implementation = method.TypeArguments[1] as INamedTypeSymbol;
-            else if (operation.Arguments.All(a => a.Parameter?.Name is not ("implementationFactory" or "implementationInstance"))) implementation = service;
+
+            if (method.TypeArguments.Length == 2) 
+            {
+                implementation = method.TypeArguments[1] as INamedTypeSymbol;
+            }
+            else if (operation.Arguments.All(a => a.Parameter?.Name is not ("implementationFactory" or "implementationInstance")))
+            {
+                implementation = service;
+            }
         }
         else
         {
             foreach (var argument in operation.Arguments)
             {
                 var value = argument.Value;
+
                 while (value is IConversionOperation conversion) value = conversion.Operand;
+
                 if (value is not ITypeOfOperation typeOf) continue;
+
                 if (argument.Parameter?.Name == "serviceType") service = typeOf.TypeOperand as INamedTypeSymbol;
+
                 if (argument.Parameter?.Name == "implementationType") implementation = typeOf.TypeOperand as INamedTypeSymbol;
             }
         }
+
         if (service is null || service.TypeKind == TypeKind.Error) return;
+
         if (operation.Arguments.Any(a => a.Parameter?.Name is "implementationFactory" or "implementationInstance")) implementation = null;
+
         var key = TypeId(service, project);
+
         // Factories/instances are not guessed. Preserve all possible source
         // implementations if a registration for this service is opaque.
         if (implementation is null) { unknownRegistrations.Add(key); return; }
+
         var declaration = ResolveType(implementation, project);
+
         if (declaration is not null) Add(registrations, key, ScopedType(declaration.Project, declaration.Symbol));
+        
         else Add(registrations, key, "external:" + TypeKey(implementation));
     }
 
     private TypeDeclaration? ResolveType(INamedTypeSymbol symbol, ProjectId from)
     {
         var key = TypeKey(symbol.OriginalDefinition);
+
         if (!typesByKey.TryGetValue(key, out var declarations)) return null;
+
         var candidates = declarations.Where(t => visible(from, t.Project)).ToList();
         var local = candidates.Where(t => t.Project == from).ToList();
+
         if (local.Count == 1) return local[0];
+        
         return candidates.Count == 1 ? candidates[0] : null;
     }
     private string TypeId(INamedTypeSymbol symbol, ProjectId from) =>
