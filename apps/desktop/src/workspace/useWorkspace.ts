@@ -47,7 +47,7 @@ export function useWorkspace() {
   const appendLog = useCallback((text: string) => setOpenLog(lines => [...lines.slice(-199), { time: new Date().toLocaleTimeString(), text }]), []);
   const reloadProjects = useCallback(() => backend.listProjects().then(setProjects).catch(() => undefined), []);
   useEffect(() => { void reloadProjects(); }, [reloadProjects]);
-  useEffect(() => { void backend.setActiveProject(activeTab === "projects" ? null : activeTab).catch(() => undefined); }, [activeTab]);
+  useEffect(() => { void backend.setActiveProject(["projects", "settings"].includes(activeTab) ? null : activeTab).catch(() => undefined); }, [activeTab]);
   useEffect(() => backend.onLoadProgress(progress => {
     if (openingTarget.current !== progress.target) return;
     appendLog(progress.detail); setOpenProgress(progress);

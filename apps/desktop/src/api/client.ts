@@ -3,6 +3,13 @@
 
 import type {
   AnalysisWarning,
+  AppSettings,
+  AISetupState,
+  AppUpdateState,
+  ExplanationRequest,
+  SelectionExplanationRequest,
+  ExplanationResult,
+  ExplanationStatus,
   LoadedGraph,
   GitContext,
   DiffRequest,
@@ -35,7 +42,6 @@ async function invoke<T>(channel: string, args?: unknown): Promise<T> {
 }
 
 export const backend = {
-  getMethodFlow: (projectId: string, id: string, revision: string) => invoke<MethodFlow>("codegraph:get-method-flow", { project_id: projectId, id, revision }),
   getGitContext: (projectId: string) => invoke<GitContext | null>("codegraph:git-context", { project_id: projectId }),
   checkoutBranch: (projectId: string, ref: string) => invoke<void>("codegraph:checkout-branch", { project_id: projectId, ref }),
   setDiff: (projectId: string, request: DiffRequest | null) => invoke<void>("codegraph:set-diff", { project_id: projectId, request }),
@@ -45,6 +51,25 @@ export const backend = {
   pollGit: () => invoke<void>("codegraph:poll-git"),
   onRepositoryStatus: (listener: (status: RepositoryStatus) => void) => window.electronAPI.on("repository-status", p => listener(p as RepositoryStatus)),
   onDiffStatus: (listener: (status: DiffStatus) => void) => window.electronAPI.on("diff-status", p => listener(p as DiffStatus)),
+  getAISetupState: () => invoke<AISetupState>("unknot-code:get-ai-setup-state"),
+  retryAISetup: () => invoke<AISetupState>("unknot-code:retry-ai-setup"),
+  clearLocalAIFiles: () => invoke<AISetupState>("unknot-code:clear-local-ai-files"),
+  onAISetupState: (listener: (state: AISetupState) => void) =>
+    window.electronAPI.on("unknot-code:ai-setup-state", payload => listener(payload as AISetupState)),
+  getUpdateState: () => invoke<AppUpdateState>("unknot-code:get-update-state"),
+  checkUpdates: (manual = true) => invoke<AppUpdateState>("unknot-code:check-updates", { manual }),
+  downloadUpdate: () => invoke<AppUpdateState>("unknot-code:download-update"),
+  installUpdate: () => invoke<void>("unknot-code:install-update"),
+  onUpdateState: (listener: (state: AppUpdateState) => void) =>
+    window.electronAPI.on("unknot-code:update-state", payload => listener(payload as AppUpdateState)),
+  getSettings: () => invoke<AppSettings>("unknot-code:get-settings"),
+  setAIEnabled: (enabled: boolean) => invoke<AppSettings>("unknot-code:set-ai-enabled", { enabled }),
+  onSettingsChanged: (listener: (settings: AppSettings) => void) =>
+    window.electronAPI.on("unknot-code:settings-changed", payload => listener(payload as AppSettings)),
+  explanationStatus: () => invoke<ExplanationStatus>("unknot-code:llm-status"),
+  explainMethod: (request: ExplanationRequest) => invoke<ExplanationResult>("unknot-code:explain-method", request),
+  explainSelection: (request: SelectionExplanationRequest) => invoke<ExplanationResult>("unknot-code:explain-selection", request),
+  cancelExplanation: (requestId: string) => invoke<void>("unknot-code:cancel-explanation", { request_id: requestId }),
   listProjects: () =>
     invoke<ProjectSummary[]>("codegraph:list-projects"),
   openProject: (path: string) =>
@@ -75,6 +100,8 @@ export const backend = {
       project_id: projectId,
       id,
     }),
+  getMethodFlow: (projectId: string, id: string, revision: string) =>
+    invoke<MethodFlow>("codegraph:get-method-flow", { project_id: projectId, id, revision }),
   saveMethodSource: (projectId: string, id: string, code: string, version: string) =>
     invoke<MethodSource>("codegraph:save-method-source", {
       project_id: projectId,

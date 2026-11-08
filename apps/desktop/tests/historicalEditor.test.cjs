@@ -17,6 +17,9 @@ test("a reused Monaco editor cannot complete or draft historical source", async 
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
   new Function("exports", "require", code)(exports, name => {
+    if (name === "../editor/semantics") return { defineCodeTheme() {}, snippetRange() {}, attachSemantics() {} };
+    if (name === "../explanations/useExplanations") return { useExplanations: () => null };
+    if (name === "./ToolbarIcon") return { ToolbarIcon: "ToolbarIcon" };
     if (name === "react") return react;
     if (name === "react/jsx-runtime") return { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
     if (name === "@monaco-editor/react") return { __esModule: true, default: "Editor" };

@@ -1,3 +1,5 @@
+import { SettingsScreen } from "./components/SettingsScreen";
+import { useAppSettings } from "./settings/useAppSettings";
 import { ProjectsScreen } from "./components/ProjectsScreen";
 import { ProjectWorkspace } from "./components/ProjectWorkspace";
 import { TabStrip } from "./components/TabStrip";
@@ -7,6 +9,7 @@ import { usePanelLayout } from "./workspace/usePanelLayout";
 export default function App() {
   const workspace = useWorkspace();
   const panels = usePanelLayout();
+  const preferences = useAppSettings();
   const active = workspace.tabs.find((tab) => tab.id === workspace.activeTab);
   return (
     <div className="app">
@@ -28,9 +31,13 @@ export default function App() {
           onDeleteProject={workspace.deleteProject}
           onDismissLog={workspace.dismissOpenLog}
         />
+      ) : workspace.activeTab === "settings" ? (
+        <SettingsScreen aiEnabled={preferences.settings.ai_features_enabled} loading={preferences.loading}
+          saving={preferences.saving} error={preferences.error} onSetAIEnabled={preferences.setAIEnabled} />
       ) : active ? (
         <ProjectWorkspace
           key={active.id}
+          aiEnabled={preferences.settings.ai_features_enabled}
           tab={active}
           layout={panels.layout}
           onTogglePanel={panels.togglePanel}

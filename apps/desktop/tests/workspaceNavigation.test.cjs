@@ -89,6 +89,7 @@ async function fixture(t, restoredId, preferences = []) {
   };
   const listeners = new Map();
   const requests = [];
+  const activeProjects = [];
   const ui = { confirm: () => true, alert: () => {} };
   const values = new Map([...(restoredId ? [["codegraph:lastSelected:p", restoredId]] : []), ...preferences]);
   const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
@@ -103,7 +104,7 @@ async function fixture(t, restoredId, preferences = []) {
     onRepositoryStatus: fn => { listeners.set("repository", fn); return () => listeners.delete("repository"); },
     onDiffStatus: fn => { listeners.set("diff", fn); return () => listeners.delete("diff"); },
     listProjects: async () => ["p", "q"].map(id => ({ id, path: `/sample/${id}.csproj` })),
-    setActiveProject: async () => {},
+    setActiveProject: async id => { activeProjects.push(id); },
     onLoadProgress: fn => { listeners.set("progress", fn); return () => listeners.delete("progress"); },
     onIndexStatus: fn => { listeners.set("status", fn); return () => listeners.delete("status"); },
     loadProject: async id => roots(id),
@@ -132,7 +133,7 @@ async function fixture(t, restoredId, preferences = []) {
   const trail = (project = "p") => tab(project).breadcrumbs.map(crumb => crumb.id);
   const status = async update => { listeners.get("status")(update); workspace(); await tick(); workspace(); };
   await open();
-  return { workspace, open, select, tab, trail, status, handlers, ui, storage, requests, graph, listeners, gitCalls };
+  return { workspace, open, select, tab, trail, status, handlers, ui, storage, requests, graph, listeners, gitCalls, activeProjects };
 }
 
 test("workspace trails survive tab switches, reset on lookups, and seed on reopen", async t => {
@@ -397,4 +398,37 @@ test("a newer comparison target rejects an in-flight code comparison without pub
   pending.resolve({ comparison_id: "old", change: "modified", original: { code: "old baseline", start_line: 1 }, modified: { code: "old current", start_line: 1 } });
   assert.equal(await selection, false); assert.equal(f.tab().sourceDiff, null);
   assert.equal(f.tab().targetRef, "refs/heads/other"); assert.equal(f.tab().diffStatus, "updating");
+});
+
+test("Settings is an application tab, preserves project navigation, and deactivates project priority", async t => {
+  const f = await fixture(t);
+  await f.select("B");
+  const requests = f.requests.length;
+  assert.equal(f.activeProjects.at(-1), "p");
+  f.workspace().setActiveTab("settings");
+  assert.equal(f.workspace().activeTab, "settings");
+  assert.equal(f.activeProjects.at(-1), null);
+  assert.equal(f.tab().selectedId, "B");
+  f.workspace().setActiveTab("p"); f.workspace();
+  assert.equal(f.activeProjects.at(-1), "p");
+  assert.equal(f.requests.length, requests);
+  assert.deepEqual(f.trail(), ["B"]);
+});
+
+test("view mode is isolated per tab, preserves drafts and selection, and defaults on reopen", async t => {
+  const f = await fixture(t);
+  assert.equal(f.tab().view, "default");
+  await f.select("A");
+  f.workspace().changeDraft("p", "A", "unsaved");
+  f.workspace().setView("p", "execution");
+  assert.equal(f.tab().view, "execution");
+  assert.equal(f.tab().draft, "unsaved");
+  assert.equal(f.tab().selectedId, "A");
+  await f.open("q");
+  assert.equal(f.tab("q").view, "default");
+  f.workspace().setActiveTab("p");
+  assert.equal(f.tab().view, "execution");
+  f.workspace().closeTab("p");
+  await f.open("p");
+  assert.equal(f.tab().view, "default");
 });

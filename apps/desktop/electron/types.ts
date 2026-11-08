@@ -53,10 +53,27 @@ export interface ProjectSummary {
   last_opened_at: number;
 }
 
+/** One-based UTF-16 file coordinates, with an exclusive end. */
+export interface EditorRange {
+  start_line: number;
+  start_column: number;
+  end_line: number;
+  end_column: number;
+}
+
+export type SemanticKind = "class" | "interface" | "struct" | "enum" | "typeParameter" | "method" | "property" | "field" | "parameter" | "variable" | "namespace" | "enumMember";
+
+export interface EditorMetadata {
+  version: 1;
+  tokens: (EditorRange & { kind: SemanticKind })[];
+  references: (EditorRange & { target_id: string })[];
+}
+
 export interface MethodSource {
   code: string;
   start_line: number;
   version: string;
+  editor_metadata?: EditorMetadata;
 }
 
 /** Declaration snapshots belonging to one completed Git comparison. */
@@ -108,6 +125,65 @@ export interface DiffStatus {
 }
 export interface DiffRequest { mode: "uncommitted" | "branch"; target_ref?: string }
 
+export interface ExplanationRequest {
+  request_id: string;
+  project_id: string;
+  id: string;
+  revision: string;
+  source_version: string;
+}
+
+/** One-based file coordinates, with an exclusive end column. */
+export interface ExplanationSelection {
+  start_line: number;
+  start_column: number;
+  end_line: number;
+  end_column: number;
+}
+
+export interface SelectionExplanationRequest extends ExplanationRequest {
+  selection: ExplanationSelection;
+}
+
+export type ExplanationErrorCode = "disabled" | "setup" | "stale" | "context_too_large" | "cancelled" | "timeout" | "runtime" | "invalid_output";
+export type ExplanationResult =
+  | { request_id: string; lines: [string, string] }
+  | { request_id: string; error: { code: ExplanationErrorCode; message: string } };
+export interface ExplanationStatus {
+  enabled: boolean;
+  error: string | null;
+  ready?: boolean;
+}
+
+export interface AISetupState {
+  revision: number;
+  enabled: boolean;
+  status: "disabled" | "checking" | "downloading" | "verifying" | "extracting" | "ready" | "stopping" | "removing" | "error";
+  component: "runtime" | "model" | null;
+  received_bytes: number;
+  total_bytes: number | null;
+  installed_bytes: number;
+  required_free_bytes: number;
+  available_bytes: number | null;
+  error: string | null;
+}
+
+export interface AppSettings {
+  ai_features_enabled: boolean;
+}
+
+export type AppUpdateStatus = "disabled" | "idle" | "checking" | "up-to-date" | "available" | "downloading" | "downloaded" | "error";
+export interface AppUpdateState {
+  status: AppUpdateStatus;
+  app_version: string;
+  version?: string;
+  notes?: string;
+  progress?: number;
+  error?: string;
+  message?: string;
+}
+
+/** Static control flow for one method. Source coordinates are one-based UTF-16. */
 export interface ExecutionFlow {
   version: 1;
   status: "available" | "empty" | "unsupported";

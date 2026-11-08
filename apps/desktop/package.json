@@ -1,15 +1,15 @@
 {
-  "name": "code-graph-desktop",
+  "name": "unknot-code-desktop",
   "private": true,
-  "version": "3.2.0",
+  "version": "3.3.0",
   "type": "module",
-  "description": "CodeGraph desktop app — React + React Flow frontend, Electron shell, Roslyn analyzer subprocess",
+  "description": "UnKnot Code desktop app — React + React Flow frontend, Electron shell, Roslyn analyzer subprocess",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
     "test": "bun run build:electron && node ../../scripts/test-desktop.cjs",
     "build": "tsc -b && vite build",
-    "build:electron": "tsc -p tsconfig.electron.json && echo '{\"type\":\"commonjs\"}' > dist-electron/package.json && node -e \"require('node:fs').cpSync('electron/db/migrations','dist-electron/db/migrations',{recursive:true})\"",
+    "build:electron": "tsc -p tsconfig.electron.json && node ../../scripts/finish-electron-build.cjs",
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check",
     "preview": "vite preview",
@@ -23,10 +23,13 @@
     "better-sqlite3": "12.11.1",
     "chokidar": "^4.0.3",
     "drizzle-orm": "^0.45.3",
+    "electron-updater": "^6.6.2",
+    "extract-zip": "2.0.1",
     "monaco-editor": "^0.48.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "reactflow": "^11.11.4"
+    "reactflow": "^11.11.4",
+    "tar": "^7.5.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^9.6.0",
@@ -39,5 +42,17 @@
     "electron-builder": "^25.1.8",
     "typescript": "^5.5.3",
     "vite": "^5.3.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ajithrt007/unknot.code.git"
+  },
+  "trustedDependencies": [
+    "electron",
+    "better-sqlite3"
+  ],
+  "author": {
+    "name": "UnKnot Code",
+    "email": "ajithrt007@users.noreply.github.com"
   }
 }

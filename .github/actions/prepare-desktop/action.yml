@@ -1,0 +1,37 @@
+name: Prepare desktop
+description: Build the analyzer and prepare native Electron dependencies
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: "1.4.2"
+    - uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: |
+          8.0.x
+          9.0.x
+          10.0.x
+    - name: Linux system dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1 libfuse2t64 xvfb rpm
+    - name: Install desktop dependencies
+      shell: bash
+      working-directory: apps/desktop
+      run: bun install --frozen-lockfile
+    - name: Rebuild Electron SQLite binding
+      shell: bash
+      working-directory: apps/desktop
+      run: bun x electron-rebuild --force --which-module better-sqlite3
+    - name: Verify native binding
+      shell: bash
+      run: node scripts/check-native-binding.cjs
+    - name: Build analyzer workers
+      shell: bash
+      run: dotnet build packages/roslyn-bridge/RoslynBridge.csproj --disable-build-servers

@@ -7,7 +7,8 @@ import type { DiffRequest, DiffStatus, RepositoryStatus } from "./types";
 import { GraphDatabase } from "./db/graphDatabase";
 import { RoslynWorker } from "./bridge";
 import { IndexScheduler, type IndexStatus } from "./indexScheduler";
-import type { LoadedGraph, LoadProgress, MethodSource } from "./types";
+import { ExplanationError, selectionText, type ExplanationContext } from "./explanationContext";
+import type { ExplanationRequest, SelectionExplanationRequest, LoadedGraph, LoadProgress, MethodSource } from "./types";
 
 export class GraphService {
   private gitDiff!: GitDiffService;
@@ -120,7 +121,6 @@ export class GraphService {
     await this.database.registry("remove", projectId);
   }
   setActiveProject(projectId: string | null): void { this.scheduler.setActive(projectId); }
-  methodFlow(projectId: string, id: string, revision: string) { this.requireOpen(projectId); return this.database.graph("methodFlow", projectId, id, revision); }
   roots(projectId: string) { this.requireOpen(projectId); return this.loaded(projectId); }
   focus(projectId: string, id: string) { this.requireOpen(projectId); return this.database.graph("focus", projectId, id); }
   classes(projectId: string) { this.requireOpen(projectId); return this.database.graph("classes", projectId); }
@@ -128,13 +128,18 @@ export class GraphService {
   symbols(projectId: string, query: string) { this.requireOpen(projectId); return this.database.graph("symbols", projectId, query); }
   completions(projectId: string, query: string) { this.requireOpen(projectId); return this.database.graph("symbols", projectId, query, true); }
   searchMethods(projectId: string, query: string) { this.requireOpen(projectId); return this.database.graph("search", projectId, query); }
+  methodFlow(projectId: string, id: string, revision: string) {
+    this.requireOpen(projectId);
+    if (![projectId, id, revision].every(value => typeof value === "string" && value.length > 0)) throw new Error("Invalid execution flow request");
+    return this.database.graph("methodFlow", projectId, id, revision);
+  }
   private requireOpen(projectId: string): void {
     if (!this.scheduler.has(projectId)) throw new Error("Project is closed");
     if (this.blocked.has(projectId)) throw new Error("Updating after branch switch. Wait for indexing.");
   }
   async methodSource(projectId: string, id: string): Promise<MethodSource> {
     this.requireOpen(projectId);
-    const { method, text } = await this.database.graph("source", projectId, id);
+    const { method, text, editor_metadata } = await this.database.graph("source", projectId, id);
     await this.pendingFileWrites.get(method.file_path)?.catch(() => undefined);
     const source = await fs.readFile(method.file_path, "utf8");
     const lines = source.split(/\r?\n/);
@@ -148,7 +153,33 @@ export class GraphService {
     this.sourceSnapshots.set(projectId + "\0" + id, {
       text: source, version, start: method.location.start_line - 1, end: method.location.end_line,
     });
-    return { code: lines.slice(method.location.start_line - 1, method.location.end_line).join("\n"), start_line: method.location.start_line, version };
+    return { code: lines.slice(method.location.start_line - 1, method.location.end_line).join("\n"), start_line: method.location.start_line, version, editor_metadata };
+  }
+  async explanationContext(request: ExplanationRequest | SelectionExplanationRequest): Promise<ExplanationContext> {
+    const stale = () => new ExplanationError("stale", "Source or graph changed. Reload the method before explaining it.");
+    if (!request || [request.request_id, request.project_id, request.id, request.revision, request.source_version].some(value => typeof value !== "string" || !value)) throw stale();
+    try {
+      this.requireOpen(request.project_id);
+      const before = await this.database.graph("state", request.project_id);
+      if (before.revision !== request.revision) throw stale();
+      const source = await this.methodSource(request.project_id, request.id);
+      if (source.version !== request.source_version) throw stale();
+      const graph = await this.focus(request.project_id, request.id);
+      const method = graph.methods[request.id];
+      if (!method) throw stale();
+      const file = await fs.readFile(method.file_path, "utf8");
+      if (this.sourceVersion(file) !== request.source_version) throw stale();
+      const after = await this.database.graph("state", request.project_id);
+      if (after.revision !== request.revision) throw stale();
+      this.requireOpen(request.project_id);
+      const selection = "selection" in request ? request.selection : undefined;
+      if ("selection" in request && (!selection || typeof selection !== "object")) throw stale();
+      return { graph, method: source.code, file, selection,
+        selected_text: selection ? selectionText(file, selection, method.location.start_line, method.location.end_line) : undefined };
+    } catch (error) {
+      if (error instanceof ExplanationError) throw error;
+      throw stale();
+    }
   }
   async saveMethodSource(projectId: string, id: string, code: string, version: string): Promise<MethodSource> {
     this.requireOpen(projectId);

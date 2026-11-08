@@ -1,0 +1,126 @@
+name: Release
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag matching apps/desktop/package.json (for example v3.3.0)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+jobs:
+  build:
+    name: Release ${{ matrix.platform }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: mac
+            arch: arm64
+            rid: osx-arm64
+          - os: macos-15-intel
+            platform: mac
+            arch: x64
+            rid: osx-x64
+          - os: windows-2022
+            platform: win
+            arch: x64
+            rid: win-x64
+          - os: ubuntu-24.04
+            platform: linux
+            arch: x64
+            rid: linux-x64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+      - name: Verify release version
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: node scripts/verify-release-tag.cjs "$RELEASE_TAG"
+      - uses: ./.github/actions/prepare-desktop
+      - name: Tests
+        shell: bash
+        working-directory: apps/desktop
+        run: bun run test
+      - name: Stage analyzer workers
+        shell: bash
+        run: |
+          bash scripts/build-roslyn-bridge.sh "${{ matrix.rid }}"
+          bash scripts/collect-roslyn-bridge.sh "${{ matrix.rid }}"
+      - name: Build renderer and main process
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          bun run build
+          bun run build:electron
+      - name: Package release
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          CSC_LINK: ${{ runner.os == 'macOS' && secrets.MAC_CSC_LINK || runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.MAC_CSC_KEY_PASSWORD || runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.MAC_CSC_LINK != '' && 'true' || 'false' }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bun x electron-builder --${{ matrix.platform }} --${{ matrix.arch }} --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.AppImage
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.blockmap
+            apps/desktop/release/latest*.yml
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    name: Assemble draft release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - name: Install packaging metadata dependency
+        working-directory: apps/desktop
+        run: bun install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-input
+      - name: Merge update manifests and collect installers
+        run: node scripts/collect-release-assets.cjs release-input release-output
+      - name: Create or update draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          node scripts/verify-release-tag.cjs "$RELEASE_TAG"
+          if gh release view "$RELEASE_TAG" --json isDraft > /tmp/existing-release.json 2>/dev/null; then
+            node -e 'if (!require("/tmp/existing-release.json").isDraft) throw new Error("Published releases are immutable; choose a new version tag.")'
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --draft --title "UnKnot Code ${RELEASE_TAG#v}" --generate-notes
+          fi
+          gh release upload "$RELEASE_TAG" release-output/* --clobber

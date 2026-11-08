@@ -22,6 +22,7 @@ const searchShortcutLabel =
 
 export function ProjectWorkspace({
   tab,
+  aiEnabled,
   layout,
   onTogglePanel,
   onResizePanel,
@@ -34,6 +35,7 @@ export function ProjectWorkspace({
   onReloadSource,
 }: {
   tab: ProjectTab;
+  aiEnabled: boolean;
   layout: PanelLayout;
   onTogglePanel: (panel: Panel) => void;
   onResizePanel: (panel: Panel, width: number) => void;
@@ -69,10 +71,6 @@ export function ProjectWorkspace({
   }, []);
 
   const commitResize = (panel: Panel, width: number) => {
-    // At a constrained window size, pin the other visible panel to its rendered
-    // width so finishing a drag does not immediately redistribute both panels.
-    const other = panel === "explorer" ? "editor" : "explorer";
-    if (layout[`${other}Open`]) onResizePanel(other, widths[other]);
     onResizePanel(panel, width);
     setDragLayout(null);
   };
@@ -189,8 +187,12 @@ export function ProjectWorkspace({
           pending={tab.repositoryBusy || tab.loading || tab.diffStatus === "updating" || tab.diffStatus === "ready" && !tab.sourceDiff && !tab.error}
           failed={tab.diffStatus === "error" || !!tab.error || !!tab.repositoryError}
         /> : <MethodEditor
+          onNavigate={id => { void onSelect(id, { kind: "traverse" }); }}
+          aiEnabled={aiEnabled}
+          revision={tab.loaded.revision}
+          explanationReady={focusedId === tab.selectedId && !tab.loading && !tab.repositoryBusy && !tab.repositoryError}
+          visible={layout.editorOpen}
           reveal={reveal?.id === tab.selectedId && reveal.revision === tab.loaded.revision && tab.draft === null ? reveal : undefined}
-          baselineLabel={historical ? `Removed · baseline ${tab.diff?.baseline_sha?.slice(0, 8)}` : undefined}
           method={tab.repositoryBusy || tab.repositoryError ? null : selected}
           source={tab.repositoryBusy || tab.repositoryError ? null : tab.source}
           projectId={tab.id}
