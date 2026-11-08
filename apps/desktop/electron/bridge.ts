@@ -89,7 +89,7 @@ export class RoslynWorker {
               if (event.type !== "ready") throw new Error("Analyzer did not send ready");
               ready = true; this.child = child; clearTimeout(timeout); resolve(); continue;
             }
-            if (!["index_started", "node_batch", "edge_batch", "progress", "index_complete", "error"].includes(event.type)) throw new Error("Unexpected analyzer event");
+            if (!["index_started", "node_batch", "edge_batch", "progress", "warning", "index_complete", "error"].includes(event.type)) throw new Error("Unexpected analyzer event");
             if (event.type === "error" && !event.request_id) throw new Error(event.message);
             const active = this.active;
             if (!active || !("request_id" in event) || event.request_id !== active.request.request_id) continue;

@@ -23,5 +23,6 @@ internal sealed class IndexedNode
     // Source range used to navigate to and edit the complete declaration.
     public SourceLocationDto location { get; set; } = new();
     // Complete declaration text, or the statements of a top-level entry point.
+    public ExecutionFlow? execution_flow { get; set; }
     public string source_text { get; set; } = "";
 }

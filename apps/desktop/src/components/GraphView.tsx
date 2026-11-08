@@ -20,6 +20,7 @@ import ReactFlow, {
 
 import {
   applySelection,
+  applyDiff,
   toReactFlowEdges,
   toReactFlowNodes,
   topLeftMostNodeId,
@@ -28,15 +29,17 @@ import {
   type RFCallEdge,
   type RFMethodNode,
 } from "../graph/adapter";
-import type { MethodGraph } from "../domain/method";
+import type { MethodGraph, DiffGraph } from "../domain/method";
 import { MethodNode } from "./MethodNode";
 import { LayeredEdge } from "./LayeredEdge";
 import { computeLayeredLayout, type GraphLayout } from "../graph/layout";
+import { useControlPan } from "../graph/useControlPan";
 
 const nodeTypes = { method: MethodNode };
 const edgeTypes = { layered: LayeredEdge };
 
 interface GraphViewProps {
+  diff?: DiffGraph;
   projectId: string;
   graph: MethodGraph;
   selectedId: string | null;
@@ -46,6 +49,7 @@ interface GraphViewProps {
 }
 
 export function GraphView({
+  diff,
   projectId,
   graph,
   selectedId,
@@ -100,8 +104,8 @@ export function GraphView({
   );
 
   const { nodes, edges } = useMemo(
-    () => applySelection(baseNodes, baseEdges, selectedId, visibleGraph),
-    [baseNodes, baseEdges, selectedId, visibleGraph],
+    () => { const selected = applySelection(baseNodes, baseEdges, selectedId, visibleGraph); return diff ? applyDiff(selected.nodes, selected.edges, diff) : selected; },
+    [baseNodes, baseEdges, selectedId, visibleGraph, diff],
   );
 
   const handleNodeClick: NodeMouseHandler = useCallback(
@@ -111,6 +115,7 @@ export function GraphView({
   const handlePaneClick = useCallback(() => onSelect(null), [onSelect]);
 
   const [instance, setInstance] = useState<ReactFlowInstance | null>(null);
+  const controlPan = useControlPan(instance);
   // Projects whose initial viewport was already placed. First load centers
   // the top-left-most node; later arrivals center the selection instead.
   const placedRef = useRef<Set<string>>(new Set());
@@ -223,7 +228,7 @@ export function GraphView({
   }, [focusRequest, focusNode]);
 
   return (
-    <div className="graph-view">
+    <div className="graph-view" {...controlPan}>
       <ReactFlow
         nodes={nodes as Node[]}
         edges={edges as Edge[]}

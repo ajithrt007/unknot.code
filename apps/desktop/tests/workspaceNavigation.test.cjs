@@ -92,7 +92,15 @@ async function fixture(t, restoredId) {
   const ui = { confirm: () => true, alert: () => {} };
   const values = new Map(restoredId ? [["codegraph:lastSelected:p", restoredId]] : []);
   const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
+  const gitCalls = [];
   const backend = {
+    getGitContext: async () => ({ root: "/sample", branch: "main", head: "head", branches: [], operation: null }),
+    setDiff: async (project, request) => { gitCalls.push(["diff", project, request]); },
+    checkoutBranch: async (project, ref) => { gitCalls.push(["checkout", project, ref]); },
+    getDiffGraph: async () => handlers.diff,
+    getBaselineSource: async (_project, _comparison, id) => ({ code: `historical ${id}`, start_line: 1, version: "base" }),
+    onRepositoryStatus: fn => { listeners.set("repository", fn); return () => listeners.delete("repository"); },
+    onDiffStatus: fn => { listeners.set("diff", fn); return () => listeners.delete("diff"); },
     listProjects: async () => ["p", "q"].map(id => ({ id, path: `/sample/${id}.csproj` })),
     setActiveProject: async () => {},
     onLoadProgress: fn => { listeners.set("progress", fn); return () => listeners.delete("progress"); },
@@ -123,7 +131,7 @@ async function fixture(t, restoredId) {
   const trail = (project = "p") => tab(project).breadcrumbs.map(crumb => crumb.id);
   const status = async update => { listeners.get("status")(update); workspace(); await tick(); workspace(); };
   await open();
-  return { workspace, open, select, tab, trail, status, handlers, ui, storage, requests, graph };
+  return { workspace, open, select, tab, trail, status, handlers, ui, storage, requests, graph, listeners, gitCalls };
 }
 
 test("workspace trails survive tab switches, reset on lookups, and seed on reopen", async t => {
@@ -271,4 +279,90 @@ test("stale breadcrumb indices are rejected before fetching or moving focus", as
   assert.equal(f.requests.length, count);
   assert.deepEqual(f.trail(), ["A", "B"]);
   assert.equal(f.tab().focusRequest, previousFocus);
+});
+
+
+test("diff selections retain the overview, use historical source, and clear ghosts on exit", async t => {
+  const f = await fixture(t);
+  f.workspace().setView("p", "diff-uncommitted"); f.workspace();
+  const id = "baseline:base:Old";
+  const graph = { methods: { ...f.graph.methods, [id]: { ...f.graph.methods.B, id, name: "Old" } }, edges: [...f.graph.edges, { source: "A", target: id, kind: "calls" }] };
+  const result = { graph, comparison_id: "comparison", revision: "v1", baseline_sha: "sha", node_changes: { [id]: "removed" }, edge_changes: {}, affected_ids: ["A"], counts: { added: 0, modified: 0, removed: 1 } };
+  f.handlers.diff = result;
+  f.listeners.get("diff")({ project_id: "p", status: "ready", result });
+  f.workspace(); await tick(); f.workspace();
+  assert.equal(await f.select(id), true);
+  assert.equal(f.tab().source.code, `historical ${id}`);
+  assert.ok(f.tab().loaded.graph.methods.A);
+  assert.ok(f.tab().loaded.graph.methods.E);
+  assert.equal(f.requests.some(r => r.id === id), false, "ghosts never go to the live focus API");
+  f.workspace().setView("p", "default"); f.workspace(); await tick(); f.workspace();
+  assert.equal(f.tab().selectedId, null); assert.deepEqual(f.trail(), []);
+  assert.equal(f.tab().source, null);
+  f.workspace().setView("p", "diff-uncommitted"); f.workspace();
+  await f.select(id); await f.select("A");
+  assert.deepEqual(f.trail(), [id, "A"]);
+  f.workspace().setView("p", "default"); f.workspace(); await tick(); f.workspace();
+  assert.equal(f.tab().selectedId, "A"); assert.deepEqual(f.trail(), ["A"]);
+});
+test("comparison targets never checkout and are retained across tab switches", async t => {
+  const f = await fixture(t);
+  f.workspace().setTarget("p", "refs/heads/main"); f.workspace();
+  assert.equal(f.gitCalls.length, 0);
+  f.workspace().setView("p", "diff-branch"); f.workspace();
+  assert.deepEqual(f.gitCalls[0], ["diff", "p", { mode: "branch", target_ref: "refs/heads/main" }]);
+  await f.open("q"); f.workspace().setActiveTab("p"); f.workspace();
+  assert.equal(f.tab().targetRef, "refs/heads/main"); assert.equal(f.tab().view, "diff-branch");
+  assert.equal(f.gitCalls.some(call => call[0] === "checkout"), false);
+});
+test("repository transitions reject stale source navigation and preserve Git controls", async t => {
+  const f = await fixture(t); await f.select("A");
+  f.listeners.get("repository")({ project_id: "p", context: f.tab().git, switching: true, refreshing: false }); f.workspace();
+  assert.equal(f.tab().source, null); assert.equal(f.tab().selectedId, null);
+  assert.equal(await f.select("B"), false);
+  assert.ok(f.tab().git);
+  f.listeners.get("repository")({ project_id: "p", context: { ...f.tab().git, branch: "other" }, switching: false, refreshing: false, unavailable: "Project unavailable on this branch" }); f.workspace();
+  assert.equal(f.tab().git.branch, "other"); assert.equal(await f.select("B"), false);
+});
+
+test("switching views completes an in-flight selection before showing execution flow", async t => {
+  const f = await fixture(t);
+  const oldGraph = deferred(); const oldSource = deferred();
+  let graphs = 0; let sources = 0;
+  f.handlers.focus = () => ++graphs === 1 ? oldGraph.promise : Promise.resolve(f.graph);
+  f.handlers.source = () => ++sources === 1 ? oldSource.promise : Promise.resolve({ code: "void B() { Current(); }", start_line: 1, version: "v2" });
+  const pending = f.workspace().select("p", "B", { kind: "traverse" });
+  f.workspace();
+  assert.equal(f.tab().selectedId, "B"); assert.deepEqual(f.trail(), []);
+  f.workspace().setView("p", "execution"); f.workspace(); await tick(); f.workspace();
+  assert.equal(f.tab().view, "execution");
+  assert.deepEqual(f.trail(), ["B"]);
+  assert.equal(f.tab().source.code, "void B() { Current(); }");
+  oldGraph.resolve(f.graph); oldSource.resolve({ code: "outdated", start_line: 1, version: "v1" });
+  assert.equal(await pending, false);
+  assert.equal(f.tab().source.version, "v2");
+});
+
+test("current-code warnings stay separate from historical warnings and clear only on completed revisions", async t => {
+  const f = await fixture(t);
+  const warning = { code: "NU1903", message: "Current package warning", file_path: "/sample/p.csproj" };
+  await f.status({ project_id: "p", status: "ready", revision: "v2", warnings: [warning] });
+  assert.deepEqual(f.tab().loaded.warnings, [warning]);
+  await f.open("q"); f.workspace().setActiveTab("p"); f.workspace();
+  assert.deepEqual(f.tab().loaded.warnings, [warning]);
+  assert.equal(f.tab("q").loaded.warnings, undefined);
+  await f.status({ project_id: "p", status: "indexing" });
+  assert.deepEqual(f.tab().loaded.warnings, [warning]);
+  await f.status({ project_id: "p", status: "error", error: "Dependency missing" });
+  assert.deepEqual(f.tab().loaded.warnings, [warning]);
+  f.workspace().setView("p", "diff-uncommitted"); f.workspace();
+  const historical = { ...warning, message: "Historical warning" };
+  const result = { graph: f.graph, comparison_id: "warnings", revision: "v2", warnings: [historical], node_changes: {}, counts: { added: 0, modified: 0, removed: 0 } };
+  f.handlers.diff = result;
+  f.listeners.get("diff")({ project_id: "p", status: "ready", result }); f.workspace(); await tick(); f.workspace();
+  assert.deepEqual(f.tab().loaded.warnings, [warning]);
+  assert.deepEqual(f.tab().diff.warnings, [historical]);
+  await f.status({ project_id: "p", status: "ready", revision: "v3", warnings: [] });
+  assert.deepEqual(f.tab().loaded.warnings, []);
+  assert.deepEqual(f.tab().diff.warnings, [historical]);
 });

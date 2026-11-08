@@ -15,7 +15,7 @@ const ROLE_CLASS: Record<MethodNodeData["role"], string> = {
 
 function MethodNodeView({ data }: NodeProps<MethodNodeData>) {
   return (
-    <div className={ROLE_CLASS[data.role]}>
+    <div className={`${ROLE_CLASS[data.role]}${data.diffChange ? ` method-node--${data.diffChange}` : ""}${data.affected ? " method-node--affected" : ""}`}>
       <Handle
         type="target"
         position={Position.Left}
@@ -23,6 +23,8 @@ function MethodNodeView({ data }: NodeProps<MethodNodeData>) {
       />
       <div className="method-node__type" style={{ borderLeft: `3px solid ${data.classColor}`, paddingLeft: 6 }}>{data.method.containing_type}</div>
       <div className="method-node__name">{methodLabel(data.method)}</div>
+      {data.diffChange && <span className={`method-diff-badge diff-${data.diffChange}`}>{data.diffChange}</span>}
+      {data.affected && <span className="method-diff-badge" title="Calls a changed method, directly or indirectly">Affected caller</span>}
       <Handle
         type="source"
         position={Position.Right}

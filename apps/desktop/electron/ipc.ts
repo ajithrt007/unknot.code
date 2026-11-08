@@ -7,6 +7,13 @@ function emitProgress(window: BrowserWindow | null, p: LoadProgress): void {
 }
 
 export function registerIpc(mainWindow: BrowserWindow, service: GraphService): void {
+  ipcMain.handle("codegraph:get-method-flow", (_event, args: { project_id: string; id: string; revision: string }) => service.methodFlow(args.project_id, args.id, args.revision));
+  ipcMain.handle("codegraph:git-context", (_event, args: { project_id: string }) => service.gitContext(args.project_id));
+  ipcMain.handle("codegraph:checkout-branch", (_event, args: { project_id: string; ref: string }) => service.checkoutBranch(args.project_id, args.ref));
+  ipcMain.handle("codegraph:set-diff", (_event, args: { project_id: string; request: import("./types").DiffRequest | null }) => service.setDiff(args.project_id, args.request));
+  ipcMain.handle("codegraph:diff-graph", (_event, args: { project_id: string; comparison_id: string; selected_id?: string | null }) => service.diffGraph(args.project_id, args.comparison_id, args.selected_id));
+  ipcMain.handle("codegraph:baseline-source", (_event, args: { project_id: string; comparison_id: string; id: string }) => service.baselineSource(args.project_id, args.comparison_id, args.id));
+  ipcMain.handle("codegraph:poll-git", () => service.pollGit());
   ipcMain.handle("codegraph:list-projects", () => service.listProjects());
 
   ipcMain.handle(

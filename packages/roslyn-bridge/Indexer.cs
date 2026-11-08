@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Linq;
 using System.Threading;
 using System.Text.RegularExpressions;
@@ -70,6 +72,12 @@ internal static class Indexer
             var project = solution.GetProject(id);
             if (project is null || !scopes.ContainsKey(id)) continue;
             var compilation = await project.GetCompilationAsync(token) ?? throw new InvalidOperationException($"No compilation for {project.Name}");
+            // Keep ordinary code edits analyzable, but never publish a graph with broken metadata references.
+            if (compilation.GetSpecialType(SpecialType.System_Object).TypeKind == TypeKind.Error)
+                throw new InvalidOperationException($"Framework references could not be loaded for {project.Name}.");
+            foreach (var reference in compilation.References)
+                if (compilation.GetAssemblyOrModuleSymbol(reference) is null)
+                    throw new InvalidOperationException($"Metadata reference could not be loaded for {project.Name}: {reference.Display}");
             compilations[id] = compilation;
             var seenTypes = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
             foreach (var tree in compilation.SyntaxTrees)
@@ -94,6 +102,8 @@ internal static class Indexer
         // to its implementation). An edit can remove/replace such a link, so refresh
         // all scopes when these dependencies exist; restore only when dependency loading requires it.
         if (!request.full_index && runtime.HasConnections) affected.UnionWith(projects.Select(p => p.Id));
+        foreach (var warning in loaded.warnings)
+            await output.Send(new { version = 1, type = "warning", request.request_id, request.project_id, warning.code, warning.message, warning.file_path });
         await output.Send(new
         {
             version = 1, type = "index_started", request.request_id, request.project_id,
@@ -123,6 +133,7 @@ internal static class Indexer
                         id = nodeId, name = dto.name, arguments = dto.arguments, display_name = dto.display_name,
                         fully_qualified_name = dto.fully_qualified_name, containing_type = dto.containing_type,
                         file_path = dto.file_path, location = dto.location, source_text = member.ToString(),
+                        execution_flow = ExecutionFlowBuilder.Build(member, model, method => Resolve(method, id), token),
                     });
                 }
                 if (TopLevelSpan(root) is { } span && compilation.GetEntryPoint(token) is { } entry)
@@ -134,6 +145,7 @@ internal static class Indexer
                         fully_qualified_name = entry.ContainingType.ToDisplayString() + ".Main (top-level)",
                         containing_type = entry.ContainingType.ToDisplayString(), file_path = dto.file_path,
                         location = dto.location, source_text = (await tree.GetTextAsync(token)).ToString(span),
+                        execution_flow = ExecutionFlowBuilder.Build(root, model, method => Resolve(method, id), token),
                     });
                 }
                 nodes += fileNodes.Count;
@@ -188,7 +200,7 @@ internal static class Indexer
     private static bool RequiresRestore(string message) =>
         Regex.IsMatch(message, @"\bNETSDK(?:1004|1005|1047|1064)\b", RegexOptions.CultureInvariant);
 
-    private static async Task<(MSBuildWorkspace workspace, Solution solution)> LoadWithRestore(
+    private static async Task<(MSBuildWorkspace workspace, Solution solution, IReadOnlyList<DependencyWarning> warnings)> LoadWithRestore(
         string[] inputs, WorkerRequest request, ProtocolWriter output, CancellationToken token)
     {
         try
@@ -210,7 +222,7 @@ internal static class Indexer
         return await LoadWorkspace(inputs, request, output, token);
     }
 
-    private static async Task<(MSBuildWorkspace workspace, Solution solution)> LoadWorkspace(
+    private static async Task<(MSBuildWorkspace workspace, Solution solution, IReadOnlyList<DependencyWarning> warnings)> LoadWorkspace(
         string[] inputs, WorkerRequest request, ProtocolWriter output, CancellationToken token)
     {
         var workspace = MSBuildWorkspace.Create(new Dictionary<string, string>
@@ -247,21 +259,22 @@ internal static class Indexer
                     await workspace.OpenProjectAsync(input, cancellationToken: token);
             }
             token.ThrowIfCancellationRequested();
-            string[] failures;
-            lock (diagnostics)
-                failures = diagnostics.Where(d => d.Kind == WorkspaceDiagnosticKind.Failure || RequiresRestore(d.Message))
-                    .Select(d => d.Message).ToArray();
-            if (failures.Length > 0) throw new InvalidOperationException(string.Join("\n", failures));
             var solution = SelectFirstFrameworks(workspace.CurrentSolution);
+            var warnings = new List<DependencyWarning>();
             foreach (var file in solution.Projects.Where(p => p.Language == LanguageNames.CSharp)
                 .Select(p => p.FilePath).OfType<string>().Distinct())
             {
                 token.ThrowIfCancellationRequested();
-                await ValidateRestoreAssets(file, token);
+                warnings.AddRange(await ValidateRestoreAssets(file, token));
             }
             if (!solution.Projects.Any(p => p.Language == LanguageNames.CSharp))
                 throw new InvalidOperationException("No C# projects could be loaded.");
-            return (workspace, solution);
+            string[] failures;
+            lock (diagnostics)
+                failures = diagnostics.Where(d => (d.Kind == WorkspaceDiagnosticKind.Failure || RequiresRestore(d.Message))
+                    && !DependencyWarnings.Matches(d, warnings)).Select(d => d.Message).Distinct().ToArray();
+            if (failures.Length > 0) throw new InvalidOperationException(string.Join("\n", failures));
+            return (workspace, solution, warnings.Distinct().ToArray());
         }
         catch (Exception ex) when (ex is not OperationCanceledException && !token.IsCancellationRequested
             && (RequiresRestore(ex.ToString()) || DependencyFailures().Length > 0))
@@ -284,7 +297,7 @@ internal static class Indexer
     }
 
     // Design-time loading can succeed without reporting missing NuGet assets.
-    private static async Task ValidateRestoreAssets(string file, CancellationToken token)
+    private static async Task<IReadOnlyList<DependencyWarning>> ValidateRestoreAssets(string file, CancellationToken token)
     {
         using var collection = new Microsoft.Build.Evaluation.ProjectCollection();
         var project = collection.LoadProject(file,
@@ -298,7 +311,7 @@ internal static class Indexer
         var framework = project.GetPropertyValue("TargetFramework");
         var assets = project.GetPropertyValue("ProjectAssetsFile");
         // Legacy projects without restore assets retain their existing load behavior.
-        if (string.IsNullOrWhiteSpace(assets)) return;
+        if (string.IsNullOrWhiteSpace(assets)) return Array.Empty<DependencyWarning>();
         assets = Path.GetFullPath(assets, Path.GetDirectoryName(file)!);
         if (!File.Exists(assets))
         {
@@ -327,6 +340,42 @@ internal static class Indexer
                     throw new InvalidOperationException($"NETSDK1064: Package not found: {library.Name}");
             }
         }
+        // A package folder alone is insufficient: its actual compilation assets must still exist.
+        if (document.RootElement.TryGetProperty("targets", out var compileTargets)
+            && document.RootElement.TryGetProperty("libraries", out var packageLibraries)
+            && document.RootElement.TryGetProperty("packageFolders", out var packageFolders))
+        {
+            var target = compileTargets.EnumerateObject().FirstOrDefault(t => t.Name == framework);
+            if (target.Value.ValueKind == JsonValueKind.Object)
+                foreach (var library in target.Value.EnumerateObject())
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!library.Value.TryGetProperty("type", out var type) || type.GetString() != "package"
+                        || !library.Value.TryGetProperty("compile", out var compile)
+                        || !packageLibraries.TryGetProperty(library.Name, out var metadata)
+                        || !metadata.TryGetProperty("path", out var packagePath)) continue;
+                    foreach (var asset in compile.EnumerateObject())
+                    {
+                        if (asset.Name.EndsWith("/_._", StringComparison.Ordinal) || asset.Name == "_._") continue;
+                        var assetFile = packageFolders.EnumerateObject().Select(folder => Path.Combine(
+                            Path.GetFullPath(folder.Name, Path.GetDirectoryName(file)!), packagePath.GetString()!, asset.Name)).FirstOrDefault(File.Exists);
+                        if (assetFile is null)
+                            throw new InvalidOperationException($"NETSDK1064: Compilation asset not found: {library.Name}/{asset.Name}");
+                        // Check the file itself; Roslyn can retain an older metadata image across requests.
+                        try
+                        {
+                            using var image = new PEReader(File.OpenRead(assetFile), PEStreamOptions.PrefetchMetadata);
+                            if (!image.HasMetadata) throw new BadImageFormatException("Missing managed metadata.");
+                            _ = image.GetMetadataReader();
+                        }
+                        catch (BadImageFormatException ex)
+                        {
+                            throw new InvalidOperationException($"Compilation metadata could not be loaded: {assetFile}", ex);
+                        }
+                    }
+                }
+        }
+        return DependencyWarnings.Read(document.RootElement, project, file);
     }
 
     private static async Task EnsureRestoreSdkSupportsTarget(string file,

@@ -17,6 +17,7 @@ const domain = load("domain/method.ts");
 const layout = load("graph/layout.ts");
 const { toReactFlowEdges, applySelection, estimateNodeSize } = load("graph/adapter.ts", name => {
   if (name === "./layout") return layout;
+  if (name === "../domain/executionFlow") return load("domain/executionFlow.ts");
   assert.equal(name, "../domain/method"); return domain;
 });
 

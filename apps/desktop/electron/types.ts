@@ -34,7 +34,10 @@ export interface MethodGraph {
   edges: CallRelationship[];
 }
 
+export interface AnalysisWarning { code: string; message: string; file_path: string }
+
 export interface LoadedGraph {
+  warnings?: AnalysisWarning[];
   project_id: string;
   source_path: string;
   graph: MethodGraph;
@@ -68,4 +71,72 @@ export interface LoadProgress {
   detail: string;
   current: number;
   total: number;
+}
+
+export type WorkspaceView = "default" | "diff-uncommitted" | "diff-branch" | "execution";
+export interface GitBranch { ref: string; name: string; group: string; upstream: string | null; oid: string }
+export interface GitContext {
+  root: string; branch: string | null; head: string | null; branches: GitBranch[]; operation: string | null;
+}
+export interface RepositoryStatus {
+  project_id: string; context: GitContext | null; switching: boolean; refreshing: boolean; error?: string; unavailable?: string;
+}
+export type DiffChange = "added" | "modified" | "removed";
+export interface DiffGraph {
+  warnings?: AnalysisWarning[];
+  graph: MethodGraph;
+  node_changes: Record<string, DiffChange>;
+  edge_changes: Record<string, "added" | "removed">;
+  affected_ids: string[];
+  counts: { added: number; modified: number; removed: number };
+  baseline_sha: string | null; revision: string; comparison_id: string;
+}
+export interface DiffStatus {
+  project_id: string; comparison_id: string; status: "idle" | "updating" | "ready" | "error";
+  result?: DiffGraph; error?: string;
+}
+export interface DiffRequest { mode: "uncommitted" | "branch"; target_ref?: string }
+
+export interface ExecutionFlow {
+  version: 1;
+  status: "available" | "empty" | "unsupported";
+  message?: string | null;
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+  loops?: FlowLoop[];
+  regions?: FlowRegion[];
+}
+export interface FlowRegion {
+  id: string;
+  kind: "loop" | "try_catch" | "try" | "catch" | "finally";
+  label: string;
+  location: SourceLocation;
+  node_ids: string[];
+}
+export interface FlowLoop {
+  id: string;
+  code: string;
+  location: SourceLocation;
+  node_ids: string[];
+}
+export interface FlowNode {
+  id: string;
+  kind: "entry" | "exit" | "condition" | "loop" | "switch_case" | "code" | "statements" | "call" | "return" | "throw" | "merge";
+  label: string;
+  location?: SourceLocation | null;
+  calls: { label: string; target_id: string }[];
+}
+export interface FlowEdge {
+  id: string;
+  source: string;
+  target: string;
+  label: string;
+  kind: "next" | "true" | "false" | "exception";
+}
+export interface MethodFlow {
+  method_id: string;
+  revision: string;
+  source_text: string;
+  location: SourceLocation;
+  flow: ExecutionFlow | null;
 }

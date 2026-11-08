@@ -2,12 +2,19 @@ import * as chokidar from "chokidar";
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
+import { GitDiffService } from "./gitDiffService";
+import type { DiffRequest, DiffStatus, RepositoryStatus } from "./types";
 import { GraphDatabase } from "./db/graphDatabase";
 import { RoslynWorker } from "./bridge";
 import { IndexScheduler, type IndexStatus } from "./indexScheduler";
 import type { LoadedGraph, LoadProgress, MethodSource } from "./types";
 
 export class GraphService {
+  private gitDiff!: GitDiffService;
+  private blocked = new Set<string>();
+  private closing = new Map<string, Promise<void>>();
+  onRepositoryStatus: ((status: RepositoryStatus) => void) | null = null;
+  onDiffStatus: ((status: DiffStatus) => void) | null = null;
   private database!: GraphDatabase;
   private scheduler!: IndexScheduler;
   private watchers = new Map<string, chokidar.FSWatcher>();
@@ -20,7 +27,19 @@ export class GraphService {
     this.database = new GraphDatabase(userDataDir);
     await this.database.ready;
     this.scheduler = new IndexScheduler(this.database, new RoslynWorker(resourceDirs));
-    this.scheduler.onStatus = status => this.onIndexStatus?.(status);
+    this.gitDiff = new GitDiffService(this.database, this.scheduler, {
+      block: (ids, blocked) => { for (const id of ids) { if (blocked) this.blocked.add(id); else this.blocked.delete(id); } },
+      drain: async () => { await Promise.all([...this.pendingFileWrites.values()]); },
+      invalidate: async ids => {
+        for (const id of ids) {
+          for (const key of this.sourceSnapshots.keys()) if (key.startsWith(id + "\0")) this.sourceSnapshots.delete(key);
+          await this.database.graph("clearFocusCache", id);
+        }
+      },
+    });
+    this.gitDiff.onRepository = status => this.onRepositoryStatus?.(status);
+    this.gitDiff.onDiff = status => this.onDiffStatus?.(status);
+    this.scheduler.onStatus = status => { this.gitDiff.indexed(status); this.onIndexStatus?.(status); };
     this.scheduler.onEvent = async event => {
       if (event.type === "index_started") {
         const watcher = this.watchers.get(event.project_id);
@@ -28,9 +47,9 @@ export class GraphService {
           watcher.add(event.watch_roots);
           for (const root of event.watch_roots) watcher.add(this.ancestorConfigPaths(root));
         }
-      } else if (event.type === "progress") {
+      } else if (event.type === "progress" || event.type === "warning") {
         const root = await this.database.registry("byId", event.project_id);
-        this.progress.get(event.project_id)?.({ target: root.path, stage: event.stage, detail: event.detail, current: 0, total: 0 });
+        this.progress.get(event.project_id)?.({ target: root.path, stage: event.type === "warning" ? "warning" : event.stage, detail: event.type === "warning" ? `${event.code}: ${event.message}` : event.detail, current: 0, total: 0 });
       }
     };
   }
@@ -41,6 +60,7 @@ export class GraphService {
     return this.loadProject(project.id, progress);
   }
   async loadProject(projectId: string, progress: (progress: LoadProgress) => void): Promise<LoadedGraph> {
+    await this.closing.get(projectId);
     const project = await this.database.registry("byId", projectId);
     await fs.access(project.path);
     if (!this.scheduler.has(projectId)) {
@@ -48,6 +68,7 @@ export class GraphService {
       this.progress.set(projectId, progress);
       try {
         await this.installWatcher(projectId, project.path);
+        await this.gitDiff.open(projectId, project.path);
         const state = await this.database.graph("state", projectId);
         // Watch before indexing so changes during the initial pass are not missed.
         const completed = state.indexed ? null : this.scheduler.wait(projectId);
@@ -64,7 +85,7 @@ export class GraphService {
     const [project, state] = await Promise.all([
       this.database.registry("byId", projectId), this.database.graph("snapshot", projectId),
     ]);
-    return { project_id: projectId, source_path: project.path, graph: state.graph, revision: state.revision, status: state.status, error: state.error };
+    return { project_id: projectId, source_path: project.path, graph: state.graph, revision: state.revision, status: state.status, error: state.error, warnings: this.scheduler.warnings(projectId) };
   }
   async refreshProject(projectId: string): Promise<LoadedGraph> {
     this.requireOpen(projectId);
@@ -74,6 +95,15 @@ export class GraphService {
     return this.loaded(projectId);
   }
   async closeProject(projectId: string): Promise<void> {
+    const existing = this.closing.get(projectId);
+    if (existing) return existing;
+    const work = this.closeProjectNow(projectId);
+    this.closing.set(projectId, work);
+    try { await work; } finally { this.closing.delete(projectId); }
+  }
+  private async closeProjectNow(projectId: string): Promise<void> {
+    await this.gitDiff.close(projectId);
+    this.blocked.delete(projectId);
     const watcher = this.watchers.get(projectId);
     this.watchers.delete(projectId);
     this.progress.delete(projectId);
@@ -90,6 +120,7 @@ export class GraphService {
     await this.database.registry("remove", projectId);
   }
   setActiveProject(projectId: string | null): void { this.scheduler.setActive(projectId); }
+  methodFlow(projectId: string, id: string, revision: string) { this.requireOpen(projectId); return this.database.graph("methodFlow", projectId, id, revision); }
   roots(projectId: string) { this.requireOpen(projectId); return this.loaded(projectId); }
   focus(projectId: string, id: string) { this.requireOpen(projectId); return this.database.graph("focus", projectId, id); }
   classes(projectId: string) { this.requireOpen(projectId); return this.database.graph("classes", projectId); }
@@ -99,6 +130,7 @@ export class GraphService {
   searchMethods(projectId: string, query: string) { this.requireOpen(projectId); return this.database.graph("search", projectId, query); }
   private requireOpen(projectId: string): void {
     if (!this.scheduler.has(projectId)) throw new Error("Project is closed");
+    if (this.blocked.has(projectId)) throw new Error("Updating after branch switch. Wait for indexing.");
   }
   async methodSource(projectId: string, id: string): Promise<MethodSource> {
     this.requireOpen(projectId);
@@ -125,6 +157,7 @@ export class GraphService {
     const key = projectId + "\0" + id;
     const previous = this.pendingFileWrites.get(filePath) ?? Promise.resolve();
     const operation = previous.catch(() => undefined).then(async () => {
+      if (this.blocked.has(projectId)) throw new Error("A branch switch is in progress.");
       const expected = this.sourceSnapshots.get(key);
       const source = await fs.readFile(filePath, "utf8");
       if (!expected || version !== expected.version || source !== expected.text) throw new Error("Source changed since it was loaded. Reload the method before saving.");
@@ -176,7 +209,15 @@ export class GraphService {
     }
     return configs;
   }
+  async gitContext(projectId: string) { await this.gitDiff.poll(); return this.gitDiff.context(projectId); }
+  checkoutBranch(projectId: string, ref: string) { return this.gitDiff.checkout(projectId, ref); }
+  setDiff(projectId: string, request: DiffRequest | null) { this.gitDiff.configure(projectId, request); }
+  diffGraph(projectId: string, comparison: string, selected?: string | null) { this.requireOpen(projectId); return this.gitDiff.graph(projectId, comparison, selected); }
+  baselineSource(projectId: string, comparison: string, id: string) { return this.gitDiff.source(projectId, comparison, id); }
+  pollGit() { return this.gitDiff.poll(); }
   async dispose(): Promise<void> {
+    await Promise.allSettled([...this.closing.values()]);
+    await this.gitDiff.dispose();
     await Promise.all([...this.watchers.values()].map(watcher => watcher.close()));
     this.watchers.clear();
     await this.scheduler.dispose();

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { backend } from "../api/client";
-import type { LoadedGraph, MethodSource, ProjectSummary } from "../domain/method";
+import type { LoadedGraph, MethodSource, ProjectSummary, GitContext, DiffGraph, WorkspaceView } from "../domain/method";
 import { EditorDrafts } from "./editorDrafts";
 import { updateBreadcrumbs, type BreadcrumbEntry, type NavigationIntent } from "./breadcrumbs";
 
@@ -8,6 +8,8 @@ export interface ProjectTab {
   id: string; title: string; loaded: LoadedGraph; selectedId: string | null;
   source: MethodSource | null; loading: boolean; error: string | null;
   draft: string | null;
+  view: WorkspaceView; git: GitContext | null; targetRef: string; repositoryBusy: boolean; repositoryError: string | null;
+  diff: DiffGraph | null; diffStatus: "idle" | "updating" | "ready" | "error"; diffError: string | null;
   breadcrumbs: BreadcrumbEntry[];
   focusRequest: { id: string; nonce: number } | null;
 }
@@ -44,8 +46,13 @@ export function useWorkspace() {
     appendLog(progress.detail); setOpenProgress(progress);
   }), [appendLog]);
 
-  const select = useCallback(async (projectId: string, id: string | null, intent: NavigationIntent = { kind: "lookup" }): Promise<boolean> => {
+  const select = useCallback(async (projectId: string, id: string | null, intent: NavigationIntent = { kind: "lookup" }, comparison?: DiffGraph): Promise<boolean> => {
     const existing = tabsRef.current.find(tab => tab.id === projectId);
+    if (existing?.repositoryBusy || existing?.repositoryError) return false;
+    const diffMode = existing?.view.startsWith("diff-") ?? false;
+    const diff = comparison ?? existing?.diff;
+    if (diffMode && !diff) return false;
+    const historical = !!id && diffMode && diff?.node_changes[id] === "removed";
     if (intent.kind === "breadcrumb" && existing?.breadcrumbs[intent.index]?.id !== id) return false;
     const refresh = intent.kind === "refresh";
     const changingMethod = existing && existing.selectedId !== id;
@@ -70,13 +77,13 @@ export function useWorkspace() {
     try {
       let sourceError: string | null = null;
       const [graph, source] = await Promise.all([
-        id ? backend.getFocusGraph(projectId, id) : backend.getRoots(projectId).then(result => result.graph),
-        id && !keepDraft ? backend.getMethodSource(projectId, id).catch(error => { sourceError = message(error); return null; }) : Promise.resolve(null),
+        diffMode && diff ? backend.getDiffGraph(projectId, diff.comparison_id, historical ? null : id).then(result => result.graph) : id ? backend.getFocusGraph(projectId, id) : backend.getRoots(projectId).then(result => result.graph),
+        id && !keepDraft ? (historical && diff ? backend.getBaselineSource(projectId, diff.comparison_id, id) : backend.getMethodSource(projectId, id)).catch(error => { sourceError = message(error); return null; }) : Promise.resolve(null),
       ]);
       if (generations.current.get(projectId) !== generation) return false;
       if (id && !graph.methods[id]) throw new Error(`Focused method missing from graph: ${id}`);
       const preserveDraft = drafts.current.get(projectId, id) !== undefined;
-      if (source && !preserveDraft && id) sourceVersions.current.set(projectId + "\0" + id, source.version);
+      if (source && !preserveDraft && id && !historical) sourceVersions.current.set(projectId + "\0" + id, source.version);
       setTabs(current => current.map(tab => tab.id === projectId ? {
         ...tab, loaded: { ...tab.loaded, graph },
         source: keepDraft || preserveDraft || (refresh && sourceError) ? tab.source : source,
@@ -85,10 +92,14 @@ export function useWorkspace() {
         focusRequest: id ? (navigation.kind === "refresh" ? tab.focusRequest : { id, nonce: generation }) : null,
       } : tab));
       navigations.current.delete(projectId);
-      remember(projectId, id);
+      if (!historical) remember(projectId, id);
       return true;
     } catch (error) {
       if (generations.current.get(projectId) !== generation) return false;
+      if (diffMode) {
+        setTabs(current => current.map(tab => tab.id === projectId ? { ...tab, error: message(error) } : tab));
+        return false;
+      }
       if (id) {
         if (drafts.current.get(projectId, id) !== undefined) {
           setTabs(current => current.map(tab => tab.id === projectId ? {
@@ -126,17 +137,73 @@ export function useWorkspace() {
     }
   }, []);
 
+  const renderedViews = useRef(new Map<string, WorkspaceView>());
+  useEffect(() => {
+    for (const tab of tabs) {
+      const previous = renderedViews.current.get(tab.id);
+      renderedViews.current.set(tab.id, tab.view);
+      // Finish source and breadcrumb navigation in the newly committed view.
+      if (previous !== undefined && previous !== tab.view && !tab.view.startsWith("diff-"))
+        void select(tab.id, tab.selectedId, { kind: "refresh" });
+    }
+    for (const id of renderedViews.current.keys())
+      if (!tabs.some(tab => tab.id === id)) renderedViews.current.delete(id);
+  }, [tabs, select]);
+
   useEffect(() => backend.onIndexStatus(status => {
     setTabs(current => current.map(tab => tab.id === status.project_id ? {
       ...tab, loading: ["queued", "indexing"].includes(status.status), error: status.error ?? null,
-      loaded: { ...tab.loaded, status: status.status, revision: status.revision ?? tab.loaded.revision },
+      loaded: { ...tab.loaded, status: status.status, revision: status.revision ?? tab.loaded.revision,
+        ...(status.warnings ? { warnings: status.warnings } : {}) },
     } : tab));
     if (!status.revision) return;
     const existing = tabsRef.current.find(tab => tab.id === status.project_id);
     if (!existing) return;
+    if (existing.view.startsWith("diff-")) return;
     const selectedId = selections.current.has(status.project_id) ? selections.current.get(status.project_id)! : existing.selectedId;
     void select(status.project_id, selectedId, { kind: "refresh" });
   }), [select]);
+
+  useEffect(() => {
+    if (!backend.onRepositoryStatus || !backend.onDiffStatus) return;
+    const repository = backend.onRepositoryStatus(status => {
+      const tab = tabsRef.current.find(t => t.id === status.project_id);
+      if (!tab) return;
+      const busy = status.switching || status.refreshing;
+      if (busy && !tab.repositoryBusy) {
+        generations.current.set(tab.id, (generations.current.get(tab.id) ?? 0) + 1);
+        selections.current.delete(tab.id); navigations.current.delete(tab.id);
+        for (const key of sourceVersions.current.keys()) if (key.startsWith(tab.id + "\0")) sourceVersions.current.delete(key);
+      }
+      setTabs(current => current.map(t => t.id === status.project_id ? {
+        ...t, git: status.context, repositoryBusy: busy, repositoryError: status.unavailable ?? null,
+        ...(busy ? { source: null, selectedId: null, breadcrumbs: [], focusRequest: null } : {}),
+        ...(status.error ? { error: status.error } : {}),
+        ...(!status.context && t.view.startsWith("diff-") ? { view: "default" as const, diff: null } : {}),
+      } : t));
+    });
+    const diff = backend.onDiffStatus(status => {
+      setTabs(current => current.map(tab => tab.id === status.project_id ? {
+        ...tab, diffStatus: status.status, diffError: status.error ?? null,
+        ...(status.result ? { diff: status.result } : {}),
+      } : tab));
+      if (status.result) {
+        const tab = tabsRef.current.find(t => t.id === status.project_id);
+        if (!tab?.view.startsWith("diff-")) return;
+        const selected = tab.selectedId && (status.result.graph.methods[tab.selectedId] || !tab.selectedId.startsWith("baseline:")) ? tab.selectedId : null;
+        void select(tab.id, selected, { kind: "refresh" }, status.result);
+      }
+    });
+    return () => { repository(); diff(); };
+  }, [select]);
+  useEffect(() => {
+    if (typeof document === "undefined" || !backend.pollGit) return;
+    const poll = () => { if (document.visibilityState === "visible") void backend.pollGit().catch(() => undefined); };
+    const timer = window.setInterval(poll, 2000);
+    window.addEventListener("focus", poll);
+    document.addEventListener("visibilitychange", poll);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", poll); document.removeEventListener("visibilitychange", poll); };
+  }, []);
 
   const addLoaded = useCallback((loaded: LoadedGraph) => {
     const alreadyOpen = tabsRef.current.some(tab => tab.id === loaded.project_id);
@@ -146,8 +213,11 @@ export function useWorkspace() {
       const title = loaded.source_path.split(/[\\/]/).pop()?.replace(/\.(sln|csproj)$/i, "") || "Project";
       return [...current, { id: loaded.project_id, title, loaded, selectedId: null, source: null,
         loading: ["queued", "indexing"].includes(loaded.status), error: loaded.error, draft: null,
-        breadcrumbs: [], focusRequest: null }];
+        breadcrumbs: [], focusRequest: null, view: "default", git: null, targetRef: "", repositoryBusy: false, repositoryError: null, diff: null, diffStatus: "idle", diffError: null }];
     });
+    void backend.getGitContext?.(loaded.project_id).then(git => {
+      setTabs(current => current.map(tab => tab.id === loaded.project_id ? { ...tab, git } : tab));
+    }).catch(() => undefined);
     setActiveTab(loaded.project_id);
     const id = stored(loaded.project_id);
     if (id && !alreadyOpen) void select(loaded.project_id, id);
@@ -213,7 +283,34 @@ export function useWorkspace() {
     saves.current.set(key, operation);
     try { await operation; } finally { if (saves.current.get(key) === operation) saves.current.delete(key); }
   }, []);
+  const setView = useCallback((projectId: string, view: WorkspaceView) => {
+    const tab = tabsRef.current.find(t => t.id === projectId);
+    if (!tab || tab.view === view || tab.repositoryBusy || view.startsWith("diff-") && !tab.git) return;
+    generations.current.set(projectId, (generations.current.get(projectId) ?? 0) + 1);
+    setTabs(current => current.map(t => t.id === projectId ? { ...t, view, diffError: null,
+      breadcrumbs: view.startsWith("diff-") ? t.breadcrumbs : t.breadcrumbs.filter(crumb => !crumb.id.startsWith("baseline:")),
+      diffStatus: view.startsWith("diff-") ? "updating" : "idle",
+      ...(!view.startsWith("diff-") && t.selectedId?.startsWith("baseline:") ? { selectedId: null, source: null, breadcrumbs: [], focusRequest: null } : {}),
+    } : t));
+    if (view === "diff-branch" && !tab.targetRef) { void backend.setDiff(projectId, null); return; }
+    void backend.setDiff(projectId, view.startsWith("diff-") ? { mode: view === "diff-branch" ? "branch" : "uncommitted", target_ref: tab.targetRef || undefined } : null)
+      .catch(error => setTabs(current => current.map(t => t.id === projectId ? { ...t, diffStatus: "error", diffError: message(error) } : t)));
+  }, []);
+  const setTarget = useCallback((projectId: string, targetRef: string) => {
+    const tab = tabsRef.current.find(t => t.id === projectId);
+    setTabs(current => current.map(t => t.id === projectId ? { ...t, targetRef } : t));
+    if (tab?.view === "diff-branch") void backend.setDiff(projectId, { mode: "branch", target_ref: targetRef })
+      .catch(error => setTabs(current => current.map(t => t.id === projectId ? { ...t, diffStatus: "error", diffError: message(error) } : t)));
+  }, []);
+  const checkoutBranch = useCallback(async (projectId: string, ref: string) => {
+    const tab = tabsRef.current.find(t => t.id === projectId);
+    const affected = tabsRef.current.filter(t => t.git?.root === tab?.git?.root);
+    await Promise.all([...saves.current.values()]);
+    if (affected.some(t => drafts.current.get(t.id, t.selectedId) !== undefined || t.draft !== null))
+      throw new Error("Resolve unsaved changes before switching branches.");
+    await backend.checkoutBranch(projectId, ref);
+  }, []);
   const dismissOpenLog = useCallback(() => { setOpenLog([]); setOpenProgress(null); setOpenFailed(false); }, []);
   return { projects, tabs, activeTab, opening, openLog, openProgress, openFailed, setActiveTab,
-    openPath, openRecent, closeTab, deleteProject, dismissOpenLog, select, saveSource, changeDraft, reloadSource };
+    openPath, openRecent, closeTab, deleteProject, dismissOpenLog, select, saveSource, changeDraft, reloadSource, setView, setTarget, checkoutBranch };
 }

@@ -51,3 +51,76 @@ test("worker crashes retry once, then expose an error", async t => {
   runs[1].reject(new WorkerCrashError("crash")); await failed;
   await tick(); assert.equal(runs.length, 2);
 });
+
+test("baseline yields to live indexing and restarts without activating project scopes", async t => {
+  const { scheduler, calls, runs, complete } = setup(); t.after(() => scheduler.dispose());
+  scheduler.open("a", "/a");
+  const controller = new AbortController();
+  const baseline = scheduler.baseline({ version: 1, type: "index", request_id: "baseline", project_id: "a", root_path: "/temporary", full_index: true, changed_paths: [], change_seq: 0 }, async () => {}, controller.signal);
+  await until(() => runs.length === 1);
+  scheduler.enqueue("a", "/a/change.cs", false, true);
+  await until(() => runs.length === 2);
+  assert.notEqual(runs[1].request.request_id, "baseline");
+  await complete(runs[1]);
+  await until(() => runs.length === 3);
+  assert.equal(runs[2].request.request_id, "baseline");
+  runs[2].resolve(); await baseline;
+  assert.equal(calls.filter(call => call[0] === "activate").length, 1);
+});
+test("cancelled queued baselines never run; pausing blocks live work until resumed", async t => {
+  const { scheduler, runs, complete } = setup(); t.after(() => scheduler.dispose());
+  scheduler.open("a", "/a");
+  await scheduler.pause(["a"]);
+  scheduler.enqueue("a", undefined, true, true);
+  await tick(); assert.equal(runs.length, 0);
+  const controller = new AbortController();
+  const baseline = scheduler.baseline({ version: 1, type: "index", request_id: "baseline", project_id: "a", root_path: "/temporary", full_index: true, changed_paths: [], change_seq: 0 }, async () => {}, controller.signal);
+  const cancelled = assert.rejects(baseline, /cancelled/); controller.abort(); await cancelled;
+  scheduler.resume(["a"]); await until(() => runs.length === 1);
+  assert.notEqual(runs[0].request.request_id, "baseline"); await complete(runs[0]);
+});
+
+test("warnings follow only completed active revisions, deduplicate, and clear on a clean refresh", async t => {
+  const { scheduler, runs, complete } = setup(); t.after(() => scheduler.dispose());
+  const statuses = []; scheduler.onStatus = status => statuses.push(status);
+  const warning = { type: "warning", code: "NU1903", message: "Package audit", file_path: "/a/Test.csproj" };
+  scheduler.open("a", "/a");
+  scheduler.enqueue("a", undefined, true, true); await until(() => runs.length === 1);
+  await runs[0].event(warning); await runs[0].event(warning);
+  assert.deepEqual(scheduler.warnings("a"), []);
+  let done = scheduler.wait("a"); await complete(runs[0]); await done;
+  const expected = [{ code: warning.code, message: warning.message, file_path: warning.file_path }];
+  assert.deepEqual(scheduler.warnings("a"), expected);
+  assert.deepEqual(statuses.find(status => status.revision).warnings, expected);
+
+  scheduler.enqueue("a", undefined, true, true); await until(() => runs.length === 2);
+  await runs[1].event({ ...warning, message: "Obsolete warning" });
+  scheduler.enqueue("a", "/a/change.cs", false, true);
+  await complete(runs[1]); await until(() => runs.length === 3);
+  assert.deepEqual(scheduler.warnings("a"), expected);
+  assert.equal(statuses.filter(status => status.revision).length, 1);
+  await runs[2].event({ ...warning, message: "Failed attempt" });
+  done = assert.rejects(scheduler.wait("a"), /missing dependency/);
+  runs[2].reject(new Error("missing dependency")); await done;
+  assert.deepEqual(scheduler.warnings("a"), expected);
+  assert.equal(statuses.at(-1).status, "error");
+
+  scheduler.enqueue("a", undefined, true, true); await until(() => runs.length === 4);
+  done = scheduler.wait("a"); await complete(runs[3]); await done;
+  assert.deepEqual(scheduler.warnings("a"), []);
+  assert.deepEqual(statuses.at(-1).warnings, []);
+  await scheduler.close("a"); assert.deepEqual(scheduler.warnings("a"), []);
+});
+
+test("warnings from a cancelled request cannot overwrite a paused project's completed warnings", async t => {
+  const { scheduler, runs, complete } = setup(); t.after(() => scheduler.dispose());
+  scheduler.open("a", "/a"); scheduler.enqueue("a", undefined, true, true);
+  await until(() => runs.length === 1); let done = scheduler.wait("a"); await complete(runs[0]); await done;
+  scheduler.enqueue("a", undefined, true, true); await until(() => runs.length === 2);
+  await runs[1].event({ type: "warning", code: "NU1903", message: "Cancelled", file_path: "/a/Test.csproj" });
+  await scheduler.pause(["a"]);
+  assert.deepEqual(scheduler.warnings("a"), []);
+  scheduler.resume(["a"]); await until(() => runs.length === 3);
+  done = scheduler.wait("a"); await complete(runs[2]); await done;
+  assert.deepEqual(scheduler.warnings("a"), []);
+});

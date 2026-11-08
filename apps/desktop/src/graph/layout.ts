@@ -1,3 +1,5 @@
+import type { ExecutionHierarchy } from "../domain/executionFlow";
+import type { ExecutionFlow, FlowNode } from "../domain/method";
 import type { MethodGraph } from "../domain/method";
 
 export interface Point {
@@ -332,4 +334,297 @@ export function computeLayeredLayout(
     routes.set(key, points);
   }
   return { positions, routes };
+}
+
+export function flowNodeSize(node: FlowNode): NodeSize {
+  const lines = node.label.split("\n").reduce((count, line) => count + Math.max(1, Math.ceil(line.length / 36)), 0);
+  return { width: 300, height: 52 + Math.min(node.kind === "code" || node.kind === "loop" ? 12 : 5, lines) * 17 + node.calls.length * 26 };
+}
+
+interface FlowEdgeAnchor {
+  sourceId: string;
+  sourceY: number;
+  targetY: number;
+  branch: boolean;
+}
+
+/** Remove DFS back edges only for ranking; retain and route every original edge. */
+export function computeFlowLayout(flow: ExecutionFlow, sizeOf: (node: FlowNode) => NodeSize = flowNodeSize,
+  anchors?: Map<string, FlowEdgeAnchor>): GraphLayout & { backEdges: Set<string> } {
+  const positions = new Map<string, Point>();
+  const routes = new Map<string, Point[]>();
+  const backEdges = new Set<string>();
+  const nodes = new Map(flow.nodes.map(node => [node.id, node]));
+  const outgoing = new Map(flow.nodes.map(node => [node.id, [] as ExecutionFlow["edges"]]));
+  for (const edge of flow.edges) if (nodes.has(edge.source) && nodes.has(edge.target)) outgoing.get(edge.source)!.push(edge);
+  const priority = (kind: string) => kind === "true" ? 0 : kind === "false" ? 1 : kind === "exception" ? 3 : 2;
+  for (const edges of outgoing.values()) edges.sort((a, b) => priority(a.kind) - priority(b.kind) || a.target.localeCompare(b.target) || a.id.localeCompare(b.id));
+  const visited = new Set<string>(), active = new Set<string>();
+  const order = new Map<string, number>();
+  const hasIncoming = new Set(flow.edges.map(edge => edge.target));
+  const seeds = flow.nodes.slice().sort((a, b) => Number(b.kind === "entry") - Number(a.kind === "entry")
+    || Number(hasIncoming.has(a.id)) - Number(hasIncoming.has(b.id)) || a.id.localeCompare(b.id));
+  for (const seed of seeds) {
+    if (visited.has(seed.id)) continue;
+    visited.add(seed.id); active.add(seed.id);
+    order.set(seed.id, order.size);
+    const stack = [{ id: seed.id, next: 0 }];
+    while (stack.length) {
+      const current = stack[stack.length - 1];
+      const edge = outgoing.get(current.id)![current.next++];
+      if (!edge) { active.delete(current.id); stack.pop(); continue; }
+      if (active.has(edge.target)) { backEdges.add(edge.id); continue; }
+      if (visited.has(edge.target)) continue;
+      visited.add(edge.target); active.add(edge.target);
+      order.set(edge.target, order.size);
+      stack.push({ id: edge.target, next: 0 });
+    }
+  }
+  const forward = flow.edges.filter(edge => !backEdges.has(edge.id) && nodes.has(edge.source) && nodes.has(edge.target));
+  const rank = new Map(flow.nodes.map(node => [node.id, 0]));
+  const remaining = new Map(flow.nodes.map(node => [node.id, 0]));
+  for (const edge of forward) remaining.set(edge.target, remaining.get(edge.target)! + 1);
+  const queue = flow.nodes.filter(node => !remaining.get(node.id)).map(node => node.id);
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const id = queue[cursor];
+    for (const edge of outgoing.get(id)!) {
+      if (backEdges.has(edge.id)) continue;
+      rank.set(edge.target, Math.max(rank.get(edge.target)!, rank.get(id)! + 1));
+      remaining.set(edge.target, remaining.get(edge.target)! - 1);
+      if (!remaining.get(edge.target)) queue.push(edge.target);
+    }
+  }
+  const layers = new Map<number, FlowNode[]>();
+  for (const node of flow.nodes) {
+    const column = rank.get(node.id)!;
+    if (!layers.has(column)) layers.set(column, []);
+    layers.get(column)!.push(node);
+  }
+  const columns = [...layers.keys()].sort((a, b) => a - b);
+  const layerHeight = (layer: FlowNode[]) => layer.reduce((height, node) => height + sizeOf(node).height, 0) + (layer.length - 1) * 85;
+  const tallest = Math.max(0, ...[...layers.values()].map(layerHeight));
+  const widths = new Map(columns.map(column => [column, Math.max(...layers.get(column)!.map(node => sizeOf(node).width))]));
+  const offsets = new Map<number, number>();
+  let columnX = 40;
+  for (const column of columns) { offsets.set(column, columnX); columnX += widths.get(column)! + 320; }
+  for (const column of columns) {
+    const layer = layers.get(column)!.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+    let y = 40 + (tallest - layerHeight(layer)) / 2;
+    for (const node of layer) {
+      positions.set(node.id, { x: offsets.get(column)!, y });
+      y += sizeOf(node).height + 85;
+    }
+  }
+  // Solve placement constraints together: each split is symmetric about its source,
+  // true is above false, and cards in a column keep their clearance. Dykstra's
+  // projections retain these constraints even with unequal card/container heights.
+  const ids = [...nodes.keys()], indices = new Map(ids.map((id, i) => [id, i]));
+  const centers = ids.map(id => positions.get(id)!.y + sizeOf(nodes.get(id)!).height / 2);
+  const constraints: { terms: [number, number][]; value: number; equality: boolean; correction: number; norm: number }[] = [];
+  const constrain = (terms: [string, number][], value: number, equality = false) => {
+    const coefficients = new Map<number, number>();
+    for (const [id, weight] of terms) coefficients.set(indices.get(id)!, (coefficients.get(indices.get(id)!) ?? 0) + weight);
+    const combined = [...coefficients].filter(([, weight]) => weight !== 0);
+    const norm = combined.reduce((sum, [, weight]) => sum + weight * weight, 0);
+    if (norm) constraints.push({ terms: combined, value, equality, correction: 0, norm });
+  };
+  for (const layer of layers.values()) for (let i = 1; i < layer.length; i++) {
+    constrain([[layer[i].id, 1], [layer[i - 1].id, -1]], (sizeOf(layer[i]).height + sizeOf(layer[i - 1]).height) / 2 + 85);
+  }
+  const normalIncoming = new Map(ids.map(id => [id, forward.filter(edge => edge.target === id && edge.kind !== "exception")]));
+  for (const edge of forward) if (edge.kind === "next" && normalIncoming.get(edge.target)!.length === 1
+    && outgoing.get(edge.source)!.filter(candidate => candidate.kind !== "exception" && !backEdges.has(candidate.id)).length === 1) {
+    const anchor = anchors?.get(edge.id);
+    constrain([[edge.source, 1], [edge.target, -1]], (anchor?.targetY ?? 0) - (anchor?.sourceY ?? 0), true);
+  }
+  const pairs = new Map<string, { true?: ExecutionFlow["edges"][number]; false?: ExecutionFlow["edges"][number] }>();
+  for (const edge of forward) {
+    if (edge.kind !== "true" && edge.kind !== "false") continue;
+    const anchor = anchors?.get(edge.id);
+    if (anchor ? !anchor.branch : nodes.get(edge.source)!.kind === "loop") continue;
+    const key = anchor?.sourceId ?? edge.source;
+    const pair = pairs.get(key) ?? {};
+    pair[edge.kind] = edge; pairs.set(key, pair);
+  }
+  for (const pair of pairs.values()) {
+    if (!pair.true || !pair.false) continue;
+    const yes = pair.true, no = pair.false;
+    const sourceOffset = anchors?.get(yes.id)?.sourceY ?? 0;
+    const trueOffset = anchors?.get(yes.id)?.targetY ?? 0, falseOffset = anchors?.get(no.id)?.targetY ?? 0;
+    constrain([[yes.source, 1], [yes.target, -.5], [no.target, -.5]], (trueOffset + falseOffset) / 2 - sourceOffset, true);
+    if (yes.target !== no.target) constrain([[no.target, 1], [yes.target, -1]],
+      (sizeOf(nodes.get(yes.target)!).height + sizeOf(nodes.get(no.target)!).height) / 2 + 85 + trueOffset - falseOffset);
+  }
+  if (pairs.size) {
+    for (let pass = 0; pass < 2000; pass++) {
+      let movement = 0;
+      for (const constraint of constraints) {
+        const current = constraint.terms.reduce((sum, [i, weight]) => sum + centers[i] * weight, 0);
+        const adjusted = current + constraint.correction * constraint.norm;
+        const projection = constraint.equality ? (constraint.value - adjusted) / constraint.norm
+          : Math.max(0, (constraint.value - adjusted) / constraint.norm);
+        const delta = constraint.correction + projection;
+        for (const [i, weight] of constraint.terms) { centers[i] += delta * weight; movement = Math.max(movement, Math.abs(delta * weight)); }
+        constraint.correction = -projection;
+      }
+      if (movement < 1e-7) break;
+    }
+    const top = Math.min(...ids.map((id, i) => centers[i] - sizeOf(nodes.get(id)!).height / 2));
+    ids.forEach((id, i) => { positions.get(id)!.y = centers[i] - sizeOf(nodes.get(id)!).height / 2 - top + 40; });
+  }
+  const bottom = Math.max(0, ...flow.nodes.map(node => positions.get(node.id)!.y + sizeOf(node).height));
+  const splitLanes = new Map<string, number>();
+  let outerLane = 0;
+  for (const edge of flow.edges) {
+    const from = positions.get(edge.source), to = positions.get(edge.target);
+    if (!from || !to) continue;
+    const start = { x: from.x + sizeOf(nodes.get(edge.source)!).width, y: from.y + sizeOf(nodes.get(edge.source)!).height / 2 };
+    const end = { x: to.x, y: to.y + sizeOf(nodes.get(edge.target)!).height / 2 };
+    const anchor = anchors?.get(edge.id);
+    const branch = (edge.kind === "true" || edge.kind === "false") && (anchor ? anchor.branch : nodes.get(edge.source)!.kind !== "loop");
+    const pair = pairs.get(anchor?.sourceId ?? edge.source);
+    const sharedTarget = branch && pair?.true && pair.false && pair.true.target === pair.false.target;
+    const center = start.y + (anchor?.sourceY ?? 0), destination = end.y + (anchor?.targetY ?? 0);
+    const oppositeSide = branch && (edge.kind === "true" ? destination >= center : destination <= center);
+    if (backEdges.has(edge.id) || rank.get(edge.target)! - rank.get(edge.source)! > 1 || sharedTarget || oppositeSide) {
+      const key = anchor?.sourceId ?? edge.source;
+      if (branch && !splitLanes.has(key)) splitLanes.set(key, splitLanes.size);
+      const radius = Math.max(center - 40, bottom - center) + 100 + (splitLanes.get(key) ?? 0) * 85;
+      const lane = branch ? center + (edge.kind === "true" ? -radius : radius) : bottom + 100 + outerLane++ * 85;
+      const rail = offsets.get(rank.get(edge.source)!)! + widths.get(rank.get(edge.source)!)! + 24;
+      routes.set(edge.id, [start, { x: rail, y: start.y }, { x: rail, y: lane },
+        { x: end.x - 24, y: lane }, { x: end.x - 24, y: end.y }, end]);
+    } else {
+      const mid = (offsets.get(rank.get(edge.source)!)! + widths.get(rank.get(edge.source)!)! + to.x) / 2 + (edge.kind === "true" ? -40 : edge.kind === "false" ? 40 : 0);
+      routes.set(edge.id, [start, { x: mid, y: start.y }, { x: mid, y: end.y }, end]);
+    }
+  }
+  let top = 40;
+  for (const route of routes.values()) for (const point of route) top = Math.min(top, point.y);
+  if (top < 40) {
+    for (const point of positions.values()) point.y += 40 - top;
+    for (const route of routes.values()) for (const point of route) point.y += 40 - top;
+  }
+  return { positions, routes, backEdges };
+}
+
+export interface CompoundFlowLayout extends GraphLayout {
+  sizes: Map<string, NodeSize>;
+  backEdges: Set<string>;
+}
+
+/** Lay out each region as a unit, then connect its children through boundary ports. */
+export function computeCompoundFlowLayout(flow: ExecutionFlow, hierarchy: ExecutionHierarchy): CompoundFlowLayout {
+  const regionById = new Map(hierarchy.regions.map(region => [region.id, region]));
+  const nodeById = new Map(flow.nodes.map(node => [node.id, node]));
+  interface Scope {
+    positions: Map<string, Point>;
+    sizes: Map<string, NodeSize>;
+    routes: Map<string, Point[]>;
+    units: Map<string, { source: string; target: string }>;
+    size: NodeSize;
+    input: string;
+    output: string;
+  }
+  const scopes = new Map<string | null, Scope>();
+  const backEdges = new Set<string>();
+  const unitFor = (scope: string | null, nodeId: string): string | undefined => {
+    let owner = hierarchy.owners.get(nodeId) ?? null;
+    if (owner === scope) return nodeId;
+    while (owner) {
+      if ((hierarchy.parents.get(owner) ?? null) === scope) return owner;
+      owner = hierarchy.parents.get(owner) ?? null;
+    }
+    return undefined;
+  };
+  const childrenOf = (scope: string | null) => hierarchy.regions.filter(region => (hierarchy.parents.get(region.id) ?? null) === scope);
+  const build = (scopeId: string | null): Scope => {
+    const children = childrenOf(scopeId);
+    children.forEach(region => build(region.id));
+    const input = `${scopeId ?? "root"}:port:in`, output = `${scopeId ?? "root"}:port:out`;
+    const units = new Map<string, { source: string; target: string }>();
+    const sizes = new Map<string, NodeSize>();
+    const nodes = flow.nodes.filter(node => (hierarchy.owners.get(node.id) ?? null) === scopeId);
+    for (const node of nodes) sizes.set(node.id, flowNodeSize(node));
+    for (const region of children) {
+      nodes.push({ id: region.id, kind: "code", label: region.label, calls: [] });
+      sizes.set(region.id, scopes.get(region.id)!.size);
+    }
+    const edges: ExecutionFlow["edges"] = [];
+    for (const edge of flow.edges) {
+      if (!nodeById.has(edge.source) || !nodeById.has(edge.target)) continue;
+      const source = unitFor(scopeId, edge.source), target = unitFor(scopeId, edge.target);
+      if (!source && !target || source === target && source && regionById.has(source)) continue;
+      const mapped = { source: source ?? input, target: target ?? output };
+      units.set(edge.id, mapped);
+      edges.push({ ...edge, ...mapped });
+    }
+    for (const id of [input, output]) if (edges.some(edge => edge.source === id || edge.target === id)) {
+      nodes.push({ id, kind: "merge", label: "", calls: [] }); sizes.set(id, { width: 0, height: 0 });
+    }
+    const anchors = new Map<string, FlowEdgeAnchor>();
+    for (const edge of edges) {
+      const original = flow.edges.find(candidate => candidate.id === edge.id)!;
+      const from = regionById.has(edge.source) ? scopes.get(edge.source) : undefined;
+      const to = regionById.has(edge.target) ? scopes.get(edge.target) : undefined;
+      anchors.set(edge.id, { sourceId: original.source, branch: nodeById.get(original.source)!.kind !== "loop",
+        sourceY: from ? from.routes.get(edge.id)![from.routes.get(edge.id)!.length - 1].y - from.size.height / 2 : 0,
+        targetY: to ? to.routes.get(edge.id)![0].y - to.size.height / 2 : 0 });
+    }
+    const local = computeFlowLayout({ ...flow, nodes, edges }, node => sizes.get(node.id)!, anchors);
+    for (const id of local.backEdges) backEdges.add(id);
+    const padding = scopeId ? { x: 28, y: 58 } : { x: 0, y: 0 };
+    let right = 0, bottom = 0;
+    for (const [id, point] of local.positions) {
+      right = Math.max(right, point.x + sizes.get(id)!.width);
+      bottom = Math.max(bottom, point.y + sizes.get(id)!.height);
+    }
+    for (const route of local.routes.values()) for (const point of route) { right = Math.max(right, point.x); bottom = Math.max(bottom, point.y); }
+    const size = { width: Math.max(300, right + padding.x * 2), height: Math.max(140, bottom + padding.y + (scopeId ? 28 : 0)) };
+    const positions = new Map([...local.positions].map(([id, point]) => [id, { x: point.x + padding.x, y: point.y + padding.y }]));
+    const routes = new Map([...local.routes].map(([id, route]) => {
+      const points = route.map(point => ({ x: point.x + padding.x, y: point.y + padding.y }));
+      const endpoints = units.get(id)!;
+      if (endpoints.source === input) points[0].x = 0;
+      if (endpoints.target === output) points[points.length - 1].x = size.width;
+      return [id, points] as const;
+    }));
+    const scope = { positions, sizes, routes, units, size, input, output };
+    scopes.set(scopeId, scope); return scope;
+  };
+  build(null);
+  const positions = new Map<string, Point>(), sizes = new Map<string, NodeSize>();
+  const collect = (scopeId: string | null, offset: Point) => {
+    const scope = scopes.get(scopeId)!;
+    for (const [id, point] of scope.positions) {
+      if (id === scope.input || id === scope.output) continue;
+      const absolute = { x: offset.x + point.x, y: offset.y + point.y };
+      positions.set(id, absolute); sizes.set(id, scope.sizes.get(id)!);
+      if (regionById.has(id)) collect(id, absolute);
+    }
+  };
+  collect(null, { x: 0, y: 0 });
+  const expandRoute = (scopeId: string | null, edgeId: string): Point[] => {
+    const scope = scopes.get(scopeId)!;
+    const mapped = scope.units.get(edgeId);
+    if (!mapped) {
+      const edge = flow.edges.find(edge => edge.id === edgeId)!;
+      const child = unitFor(scopeId, edge.source);
+      if (!child || !regionById.has(child)) return [];
+      const offset = scope.positions.get(child)!;
+      return expandRoute(child, edgeId).map(point => ({ x: point.x + offset.x, y: point.y + offset.y }));
+    }
+    const points = scope.routes.get(edgeId)!.map(point => ({ ...point }));
+    const childRoute = (id: string) => {
+      const offset = scope.positions.get(id)!;
+      return expandRoute(id, edgeId).map(point => ({ x: point.x + offset.x, y: point.y + offset.y }));
+    };
+    const prefix = regionById.has(mapped.source) ? childRoute(mapped.source) : [];
+    const suffix = regionById.has(mapped.target) ? childRoute(mapped.target) : [];
+    if (prefix.length) { points[0] = prefix[prefix.length - 1]; points[1].y = points[0].y; }
+    if (suffix.length) { points[points.length - 1] = suffix[0]; points[points.length - 2].y = suffix[0].y; }
+    return [...prefix.slice(0, -1), ...points, ...suffix.slice(1)];
+  };
+  const routes = new Map(flow.edges.map(edge => [edge.id, expandRoute(null, edge.id)]));
+  return { positions, sizes, routes, backEdges };
 }

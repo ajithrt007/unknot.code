@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { DependencyWarnings } from "./DependencyWarnings";
+import { BranchControls } from "./BranchControls";
+import { ExecutionFlowView } from "./ExecutionFlowView";
 import { GraphView } from "./GraphView";
 import { ClassExplorer } from "./ClassExplorer";
 import { MethodEditor } from "./MethodEditor";
@@ -6,6 +9,7 @@ import { SearchPalette } from "./SearchPalette";
 import { PanelDivider } from "./PanelDivider";
 import { TraversalBreadcrumbs } from "./TraversalBreadcrumbs";
 import type { NavigationIntent } from "../workspace/breadcrumbs";
+import type { SourceLocation } from "../domain/method";
 import type { ProjectTab } from "../workspace/useWorkspace";
 import { dividerWidth, fitPanelWidths, panelResizeBounds, type Panel, type PanelLayout } from "../workspace/panelLayout";
 
@@ -19,6 +23,9 @@ export function ProjectWorkspace({
   layout,
   onTogglePanel,
   onResizePanel,
+  onViewChange,
+  onTargetChange,
+  onCheckout,
   onSelect,
   onSave,
   onDraft,
@@ -28,6 +35,9 @@ export function ProjectWorkspace({
   layout: PanelLayout;
   onTogglePanel: (panel: Panel) => void;
   onResizePanel: (panel: Panel, width: number) => void;
+  onViewChange: (view: ProjectTab["view"]) => void;
+  onTargetChange: (ref: string) => void;
+  onCheckout: (ref: string) => Promise<void>;
   onSelect: (id: string | null, intent: NavigationIntent) => Promise<boolean>;
   onSave: (methodId: string, code: string) => Promise<void>;
   onDraft: (methodId: string, code: string) => void;
@@ -36,6 +46,9 @@ export function ProjectWorkspace({
   const selected = tab.selectedId
     ? (tab.loaded.graph.methods[tab.selectedId] ?? null)
     : null;
+  const diffMode = tab.view.startsWith("diff-");
+  const historical = !!tab.selectedId && diffMode && tab.diff?.node_changes[tab.selectedId] === "removed";
+  const [reveal, setReveal] = useState<{ id: string; revision: string; location: SourceLocation; nonce: number } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const container = useRef<HTMLElement>(null);
   const [workspaceWidth, setWorkspaceWidth] = useState(0);
@@ -135,14 +148,33 @@ export function ProjectWorkspace({
       </div>
       {divider("explorer")}
       <main className="project-workspace__graph">
+        <div className="workspace-graph-surface" hidden={tab.view === "execution"}>
         <GraphView
           projectId={tab.loaded.project_id}
           graph={tab.loaded.graph}
           selectedId={focusedId}
           onSelect={id => { void onSelect(id, { kind: "traverse" }); }}
           focusRequest={tab.focusRequest}
+          diff={diffMode ? tab.diff ?? undefined : undefined}
         />
-        {tab.loading && (
+        </div>
+        {tab.view === "execution" && <ExecutionFlowView
+          projectId={tab.id} methodId={historical ? null : tab.selectedId} revision={tab.loaded.revision}
+          source={historical ? null : tab.source} pending={tab.loading || tab.repositoryBusy || tab.draft !== null || focusedId !== tab.selectedId}
+          onNavigate={id => { void onSelect(id, { kind: "traverse" }); }} onReveal={location => { if (!layout.editorOpen) onTogglePanel("editor"); if (tab.selectedId) setReveal(current => ({ id: tab.selectedId!, revision: tab.loaded.revision, location, nonce: (current?.nonce ?? 0) + 1 })); }} />}
+        {diffMode && <div className="diff-legend" role="status">
+          {tab.view === "diff-branch" && !tab.targetRef ? "Choose a branch to compare against" : tab.diffStatus === "updating" ? "Updating comparison… Previous results are outdated." : tab.diffStatus === "error" ? "Something went wrong." : tab.diff ? <>
+            <span className="diff-added">+{tab.diff.counts.added} added</span>
+            <span className="diff-modified">{tab.diff.counts.modified} modified</span>
+            <span className="diff-removed">−{tab.diff.counts.removed} removed</span>
+            <span>Outline: affected caller</span>
+            {!Object.values(tab.diff.counts).some(Boolean) && <strong>No changed methods</strong>}
+          </> : "Preparing comparison…"}
+        </div>}
+        {!tab.repositoryBusy && !tab.repositoryError && <DependencyWarnings current={tab.loaded.warnings}
+          baseline={diffMode && tab.diffStatus === "ready" ? tab.diff?.warnings : undefined} />}
+        {(tab.repositoryBusy || tab.repositoryError) && <div className="repository-overlay" role="status">{tab.repositoryError ?? "Updating after branch switch…"}</div>}
+        {tab.loading && !tab.repositoryBusy && (
           <div className="refresh-indicator">Refreshing graph…</div>
         )}
         {tab.error && <div className="workspace-error">{tab.error}</div>}
@@ -150,8 +182,10 @@ export function ProjectWorkspace({
       {divider("editor")}
       <div id="editor-panel" className="workspace-panel workspace-panel--editor" hidden={!layout.editorOpen}>
         <MethodEditor
-          method={selected}
-          source={tab.source}
+          reveal={reveal?.id === tab.selectedId && reveal.revision === tab.loaded.revision && tab.draft === null ? reveal : undefined}
+          baselineLabel={historical ? `Removed · baseline ${tab.diff?.baseline_sha?.slice(0, 8)}` : undefined}
+          method={tab.repositoryBusy || tab.repositoryError ? null : selected}
+          source={tab.repositoryBusy || tab.repositoryError ? null : tab.source}
           projectId={tab.id}
           draft={tab.draft}
           onDraft={(code) => onDraft(selected!.id, code)}
@@ -169,6 +203,17 @@ export function ProjectWorkspace({
         >‹›</button>
         <TraversalBreadcrumbs trail={tab.breadcrumbs}
           onPick={(id, index) => { void onSelect(id, { kind: "breadcrumb", index }); }} />
+        {tab.git && <BranchControls projectId={tab.id} context={tab.git} target={tab.targetRef}
+          needsTarget={tab.view === "diff-branch" && !tab.targetRef} busy={tab.repositoryBusy}
+          onTarget={onTargetChange} onCheckout={onCheckout} />}
+        <label className="view-picker">View
+          <select aria-label="View" value={tab.view} disabled={tab.repositoryBusy} onChange={event => onViewChange(event.target.value as ProjectTab["view"])}>
+            <option value="default">Default</option>
+            {tab.git && <option value="diff-uncommitted">Diff view: Uncommitted changes</option>}
+            {tab.git && <option value="diff-branch">Diff view: Compare with branch</option>}
+            <option value="execution">Code execution flow view</option>
+          </select>
+        </label>
         <button
           title={`Search methods (${searchShortcutLabel})`}
           onClick={() => setSearchOpen(true)}

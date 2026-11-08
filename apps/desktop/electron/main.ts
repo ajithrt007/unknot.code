@@ -36,6 +36,8 @@ function createWindow(): void {
     },
   });
 
+  service.onRepositoryStatus = status => mainWindow?.webContents.send("repository-status", status);
+  service.onDiffStatus = status => mainWindow?.webContents.send("diff-status", status);
   service.onIndexStatus = (status) => {
     mainWindow?.webContents.send("project-index-status", status);
   };

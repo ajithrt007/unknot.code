@@ -1,4 +1,4 @@
-import type { MethodNode, CallRelationship } from "./types";
+import type { MethodNode, CallRelationship, ExecutionFlow, AnalysisWarning } from "./types";
 
 export interface IndexRequest {
   version: 1;
@@ -15,8 +15,10 @@ export interface IndexedNode extends MethodNode {
   kind: string;
   language: string;
   source_text: string;
+  execution_flow?: ExecutionFlow;
 }
 export type IndexEvent =
+  | ({ version: 1; type: "warning"; request_id: string; project_id: string } & AnalysisWarning)
   | { version: 1; type: "ready"; sdk: string; framework: string }
   | { version: 1; type: "index_started"; request_id: string; project_id: string; affected_scopes: string[]; all_scopes: string[]; watch_roots: string[] }
   | { version: 1; type: "node_batch"; request_id: string; project_id: string; scope_key: string; items: IndexedNode[] }

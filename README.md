@@ -30,6 +30,34 @@ bun run dist                                  # installer; stage workers first
 Electron's Node ABI. Local-run invokes it and verifies an in-memory DB before
 launching. Published worker bundles and local databases are gitignored.
 
+## Branches and diff views
+
+For Git projects, the bottom bar shows the current branch immediately before View.
+Click it to switch branches or choose a comparison target. Branches are grouped
+by Local and remote name; only references already available locally are listed.
+Remote checkout uses or creates a local tracking branch. Switching preserves edits
+when Git can carry them safely and refuses overwrites; it never forces or stashes.
+All open projects in that checkout reindex after a switch.
+
+View offers Default, Diff view: Uncommitted changes, Diff view: Compare with branch,
+and Code execution flow view. Git controls and both diff modes are hidden outside
+Git repositories. Uncommitted compares saved code against HEAD, including staged,
+unstaged, and non-ignored untracked source. Branch comparison uses the shared
+ancestor with the selected branch and includes saved uncommitted edits.
+
+Diff nodes show added/modified/removed badges and their complete caller chains,
+including historical callers of removed methods. Removed source is read-only.
+Comments and formatting inside methods count; line shifts and line-ending-only
+changes do not. Signature changes appear as removal plus addition.
+
+The first comparison analyzes an isolated temporary Git snapshot using the shared
+Roslyn worker. Baseline graphs live in SQLite TEMP tables, never the persistent
+project index. They are reused while a project stays open, replaced when the
+baseline changes, and deleted on project close. SQLite drops the tables when the
+connection closes. Exported source folders are removed after analysis. Comparisons
+do not checkout, fetch, or modify the working tree. Historical builds that need
+unavailable external source or submodules report an error instead of mixing code.
+
 ## Architecture and indexing
 
 Electron lazily starts **one app-wide Roslyn child process** and owns its lifetime.
