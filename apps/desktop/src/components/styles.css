@@ -1124,14 +1124,10 @@ button {
 .branch-error { color: #f19494; white-space: pre-wrap; }
 .repository-overlay { position: absolute; inset: 0; z-index: 30; background: #1e1e1ee8; display: grid; place-items: center; color: #ddd; }
 .diff-legend { position: absolute; z-index: 8; top: 10px; left: 10px; max-width: calc(100% - 40px); display: flex; gap: 12px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid #555; border-radius: 4px; background: #252526ee; font-size: 11px; }
-.diff-added { color: #4ec98b; }
-.diff-modified { color: #e5c07b; }
-.diff-removed { color: #e06c75; }
+.diff-added { color: var(--diff-added); }
+.diff-modified { color: var(--diff-modified); }
+.diff-removed { color: var(--diff-removed); }
 .method-diff-badge { display: block; font-size: 10px; margin-top: 5px; }
-.method-node--added:not(.method-node--selected) { border-color: #4ec98b; }
-.method-node--modified:not(.method-node--selected) { border-color: #e5c07b; }
-.method-node--removed:not(.method-node--selected) { border-color: #e06c75; border-style: dashed; }
-.method-node--affected:not(.method-node--selected) { outline: 1px solid #b49b68; outline-offset: 2px; }
 .baseline-label { padding: 8px 12px; font-size: 11px; background: #442b2e; color: #f0a3aa; }
 @media (max-width: 950px) { .branch-button { max-width: 115px; } .view-picker select { max-width: 165px; } }
 
@@ -1142,3 +1138,14 @@ button {
 .dependency-warnings p { margin: 8px 0 0; overflow-wrap: anywhere; }
 .dependency-warnings ul { padding-left: 16px; }
 .dependency-warnings li + li { margin-top: 12px; }
+
+/* One impact color; the small status label retains its added/modified/removed color. */
+.method-node--added, .method-node--modified, .method-node--removed { border-color: var(--diff-changed); opacity: 1; }
+.method-node--affected { border-color: var(--diff-affected); opacity: 1; }
+.diff-impact-changed { color: var(--diff-changed); }
+.diff-impact-affected, .method-diff-badge--affected { color: var(--diff-affected); }
+
+.method-editor--diff { grid-template-rows: 34px auto minmax(0, 1fr); }
+.method-diff-meta { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; padding: 6px 12px; color: var(--fg-muted); background: var(--panel); font-size: 11px; }
+.method-diff-meta small { flex-basis: 100%; }
+.method-editor--diff .editor-heading .method-diff-badge { flex-shrink: 0; margin: 0; }

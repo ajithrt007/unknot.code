@@ -70,3 +70,20 @@ test("large execution payloads never leak into a diff graph response", t => {
   assert.equal(result.graph.methods.Changed.execution_flow, undefined);
   assert.equal(result.graph.methods.Changed.editor_metadata, undefined);
 });
+
+test("code comparison returns isolated original and indexed saved declarations for every change kind", t => {
+  const { project, registry, diff, ingest } = fixture(t);
+  ingest(true, [["Modified", "void Modified() { Old(); }"], ["Removed"]], []);
+  ingest(false, [["Modified", "void Modified() { New(); }"], ["Added"]], []);
+  const changed = diff.methodSource(project, "base", "Modified");
+  assert.equal(changed.original.code, "void Modified() { Old(); }");
+  assert.equal(changed.modified.code, "void Modified() { New(); }");
+  assert.equal(changed.original.start_line, 5); assert.equal(changed.modified.start_line, 5);
+  assert.equal(changed.original_path, "/test/C.cs");
+  assert.equal(diff.methodSource(project, "base", "Added").original, null);
+  assert.equal(diff.methodSource(project, "base", "baseline:base:Removed").modified, null);
+  assert.throws(() => diff.methodSource(project, "base", "baseline:wrong:Removed"), /outdated/);
+  assert.throws(() => diff.methodSource(project, "base", "Unknown"), /no longer/);
+  registry.sqlite.prepare("UPDATE baseline_nodes SET file_path='/test/Old.cs' WHERE id='Modified'").run();
+  assert.equal(diff.methodSource(project, "base", "Modified").original_path, "/test/Old.cs");
+});

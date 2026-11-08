@@ -4,11 +4,11 @@ import * as path from "node:path";
 import { baselineCommit, discoverRepository, exportCommit, gitContext, switchBranch, git } from "./git";
 import type { GraphDatabase } from "./db/graphDatabase";
 import type { IndexScheduler, IndexStatus } from "./indexScheduler";
-import type { AnalysisWarning, DiffGraph, DiffRequest, DiffStatus, GitContext, RepositoryStatus } from "./types";
+import type { AnalysisWarning, MethodDiffSource, DiffGraph, DiffRequest, DiffStatus, GitContext, RepositoryStatus } from "./types";
 
 interface Session {
   input: string; root: string | null; context: GitContext | null; generation: number;
-  request?: DiffRequest; controller?: AbortController; work?: Promise<void>;
+  request?: DiffRequest; comparisonId?: string; controller?: AbortController; work?: Promise<void>;
   files?: string[]; cache?: { sha: string | null; id: string; warnings: AnalysisWarning[] }; result?: DiffGraph; refreshing: boolean; unavailable?: string;
 }
 interface Host {
@@ -105,7 +105,7 @@ export class GitDiffService {
     const generation = s.generation; const request = s.request;
     if (!request || s.refreshing || s.root && this.locked.has(s.root)) return;
     const controller = new AbortController(); s.controller = controller;
-    const comparison = randomUUID();
+    const comparison = randomUUID(); s.comparisonId = comparison;
     const current = () => this.sessions.get(project) === s && s.generation === generation && !controller.signal.aborted;
     this.onDiff?.({ project_id: project, comparison_id: comparison, status: "updating" });
     // Wait for cancelled exports/ingestion to finish before reusing the cache.
@@ -187,6 +187,19 @@ export class GitDiffService {
     const s = this.session(project);
     if (!s.result || !s.cache || s.result.comparison_id !== comparison || s.result.node_changes[id] !== "removed") throw new Error("Historical selection is outdated.");
     return this.db.diff("source", project, s.cache.id, id);
+  }
+  async methodSource(project: string, comparison: string, id: string): Promise<MethodDiffSource> {
+    const s = this.session(project);
+    const result = s.result, cache = s.cache, generation = s.generation;
+    const change = result?.node_changes[id];
+    if (!result || !cache || !change || result.comparison_id !== comparison || s.comparisonId !== comparison || s.controller?.signal.aborted)
+      throw new Error("Comparison is outdated.");
+    const source = await this.db.diff("methodSource", project, cache.id, id);
+    const state = await this.db.graph("state", project);
+    if (this.sessions.get(project) !== s || s.generation !== generation || s.result !== result
+      || s.controller?.signal.aborted || state.revision !== result.revision || ["queued", "indexing", "error"].includes(state.status))
+      throw new Error("Comparison is outdated.");
+    return { ...source, change, baseline_sha: cache.sha, comparison_id: comparison };
   }
   poll(): Promise<void> {
     if (this.polling) return this.polling;

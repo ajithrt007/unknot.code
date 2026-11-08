@@ -3,7 +3,7 @@ import ReactFlow, { Background, BaseEdge, Controls, EdgeLabelRenderer, Handle, P
 import { backend } from "../api/client";
 import type { MethodFlow, MethodSource, SourceLocation } from "../domain/method";
 import { toExecutionFlow, type FlowNodeData } from "../graph/adapter";
-import type { Point } from "../graph/layout";
+import { renderEdgeRoute, executionStartViewport, type Point } from "../graph/positioning";
 import { flowMatchesSource } from "../workspace/executionFlow";
 import { useControlPan } from "../graph/useControlPan";
 
@@ -28,20 +28,12 @@ function ExecutionGroup({ data, selected }: NodeProps<FlowNodeData>) {
 }
 
 function ExecutionEdge({ id, data, sourceX, sourceY, targetX, targetY, markerEnd, style, label }: EdgeProps<{ points?: Point[]; color?: string }>) {
-  const points = data?.points?.map(point => ({ ...point })) ?? [];
-  if (points.length < 2) return null;
-  points[0] = { x: sourceX, y: sourceY };
-  points[points.length - 1] = { x: targetX, y: targetY };
-  points[1].y = sourceY;
-  points[points.length - 2].y = targetY;
-  const path = points.map((p, i) => `${i ? "L" : "M"} ${p.x} ${p.y}`).join(" ");
-  const anchor = points.length > 4
-    ? { x: (points[2].x + points[3].x) / 2, y: points[2].y }
-    : { x: points[1].x, y: (sourceY + targetY) / 2 };
+  const route = renderEdgeRoute(data?.points, { x: sourceX, y: sourceY }, { x: targetX, y: targetY }, true);
+  if (!route) return null;
   return <>
-    <BaseEdge id={id} path={path} style={style} markerEnd={markerEnd} />
+    <BaseEdge id={id} path={route.path} style={style} markerEnd={markerEnd} />
     {label && <EdgeLabelRenderer><div className="execution-edge-label nopan" title={String(label)}
-      style={{ color: data?.color, transform: `translate(-50%, -50%) translate(${anchor.x}px, ${anchor.y}px)` }}>{label}</div></EdgeLabelRenderer>}
+      style={{ color: data?.color, transform: `translate(-50%, -50%) translate(${route.label.x}px, ${route.label.y}px)` }}>{label}</div></EdgeLabelRenderer>}
   </>;
 }
 
@@ -108,8 +100,8 @@ export function ExecutionFlowView({ projectId, methodId, revision, source, pendi
         onInit={instance => {
           setInstance(instance);
           const entry = graph.nodes.find(node => node.data.node.kind === "entry") ?? graph.nodes[0];
-          if (entry) void instance.setViewport({ x: 24 - entry.position.x * 0.85,
-            y: (container.current?.clientHeight ?? 600) / 2 - (entry.position.y + Number(entry.style?.height ?? 69) / 2) * 0.85, zoom: 0.85 });
+          if (entry) void instance.setViewport(executionStartViewport(entry.position,
+            Number(entry.style?.height ?? 69), container.current?.clientHeight ?? 600));
         }}
         minZoom={0.05} maxZoom={2} nodesConnectable={false} nodesDraggable={false} elevateNodesOnSelect={false}
         panOnDrag={false} panActivationKeyCode={null}

@@ -71,7 +71,7 @@ function load(relative, dependencies, ui, storage) {
   return exported;
 }
 
-async function fixture(t, restoredId) {
+async function fixture(t, restoredId, preferences = []) {
   const runtime = hookRuntime();
   t.after(() => runtime.dispose());
   const graph = { methods: Object.fromEntries(["A", "B", "C", "D", "E"].map(id => [id, {
@@ -90,7 +90,7 @@ async function fixture(t, restoredId) {
   const listeners = new Map();
   const requests = [];
   const ui = { confirm: () => true, alert: () => {} };
-  const values = new Map(restoredId ? [["codegraph:lastSelected:p", restoredId]] : []);
+  const values = new Map([...(restoredId ? [["codegraph:lastSelected:p", restoredId]] : []), ...preferences]);
   const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
   const gitCalls = [];
   const backend = {
@@ -98,6 +98,7 @@ async function fixture(t, restoredId) {
     setDiff: async (project, request) => { gitCalls.push(["diff", project, request]); },
     checkoutBranch: async (project, ref) => { gitCalls.push(["checkout", project, ref]); },
     getDiffGraph: async () => handlers.diff,
+    getMethodDiffSource: (...args) => handlers.diffSource ? handlers.diffSource(...args) : Promise.resolve({ comparison_id: args[1], baseline_sha: "sha", change: "removed", original: { code: `historical ${args[2]}`, start_line: 1, version: "base" }, modified: null }),
     getBaselineSource: async (_project, _comparison, id) => ({ code: `historical ${id}`, start_line: 1, version: "base" }),
     onRepositoryStatus: fn => { listeners.set("repository", fn); return () => listeners.delete("repository"); },
     onDiffStatus: fn => { listeners.set("diff", fn); return () => listeners.delete("diff"); },
@@ -365,4 +366,35 @@ test("current-code warnings stay separate from historical warnings and clear onl
   await f.status({ project_id: "p", status: "ready", revision: "v3", warnings: [] });
   assert.deepEqual(f.tab().loaded.warnings, []);
   assert.deepEqual(f.tab().diff.warnings, [historical]);
+});
+
+
+test("comparison targets survive closed tabs and new sessions without checking out another branch", async t => {
+  const f = await fixture(t);
+  const ref = "refs/remotes/origin/main";
+  f.workspace().setTarget("p", ref); f.workspace();
+  assert.equal(f.storage.getItem("codegraph:comparisonTarget:p"), ref);
+  f.workspace().closeTab("p"); f.workspace(); await f.open("p");
+  assert.equal(f.tab().targetRef, ref); assert.equal(f.tab().view, "default");
+  const reopened = await fixture(t, undefined, [["codegraph:comparisonTarget:p", ref]]);
+  assert.equal(reopened.tab().targetRef, ref); assert.equal(reopened.tab().git.branch, "main");
+  assert.equal(reopened.gitCalls.length, 0);
+  reopened.workspace().setView("p", "diff-branch"); reopened.workspace();
+  assert.deepEqual(reopened.gitCalls.at(-1), ["diff", "p", { mode: "branch", target_ref: ref }]);
+  reopened.workspace().setTarget("p", ""); reopened.workspace();
+  assert.equal(reopened.storage.getItem("codegraph:comparisonTarget:p"), null);
+});
+
+test("a newer comparison target rejects an in-flight code comparison without publishing historical text", async t => {
+  const f = await fixture(t); const pending = deferred();
+  f.workspace().setTarget("p", "refs/heads/main"); f.workspace().setView("p", "diff-branch"); f.workspace();
+  const result = { graph: f.graph, comparison_id: "old", revision: "v1", baseline_sha: "sha", node_changes: { B: "modified" }, edge_changes: {}, affected_ids: ["A"], counts: { added: 0, modified: 1, removed: 0 } };
+  f.handlers.diff = result;
+  f.listeners.get("diff")({ project_id: "p", status: "ready", result }); f.workspace(); await tick(); f.workspace();
+  f.handlers.diffSource = () => pending.promise;
+  const selection = f.workspace().select("p", "B"); f.workspace();
+  f.workspace().setTarget("p", "refs/heads/other"); f.workspace();
+  pending.resolve({ comparison_id: "old", change: "modified", original: { code: "old baseline", start_line: 1 }, modified: { code: "old current", start_line: 1 } });
+  assert.equal(await selection, false); assert.equal(f.tab().sourceDiff, null);
+  assert.equal(f.tab().targetRef, "refs/heads/other"); assert.equal(f.tab().diffStatus, "updating");
 });

@@ -48,6 +48,25 @@ export class DiffStore {
     if (!row) throw new Error("Historical method no longer available.");
     return { code: row.source_text, start_line: (JSON.parse(row.data) as MethodNode).location.start_line, version: baseline };
   }
+  methodSource(project: string, baseline: string, id: string): {
+    original: MethodSource | null; modified: MethodSource | null; original_path: string | null; modified_path: string | null;
+  } {
+    const prefix = `baseline:${baseline}:`;
+    const historical = id.startsWith(prefix);
+    if (id.startsWith("baseline:") && !historical) throw new Error("Historical selection is outdated.");
+    const symbol = historical ? id.slice(prefix.length) : id;
+    const before = this.sqlite.prepare("SELECT data,source_text,file_path FROM baseline_nodes WHERE project=? AND baseline=? AND id=?")
+      .get(project, baseline, symbol) as Row | undefined;
+    const after = historical ? undefined : this.sqlite.prepare(`${active} SELECT data,source_text,file_path FROM n WHERE id=@id`)
+      .get({ project, id: symbol }) as Row | undefined;
+    if (!before && !after) throw new Error("Method no longer available in this comparison.");
+    const source = (row: Row | undefined, version: string): MethodSource | null => row ? {
+      code: row.source_text, start_line: (JSON.parse(row.data) as MethodNode).location.start_line, version,
+    } : null;
+    // Both sides are indexed snapshots; newer live edits must not enter an older comparison.
+    return { original: source(before, baseline), modified: source(after, this.graph.state(project).revision),
+      original_path: before?.file_path ?? null, modified_path: after?.file_path ?? null };
+  }
   compare(project: string, baseline: string, sha: string | null, comparison: string, selected?: string | null, allowedFiles?: string[]): DiffGraph {
     const allowed = allowedFiles ? new Set(allowedFiles) : null;
     const current = this.sqlite.prepare(`${active} SELECT id,data,source_text,file_path FROM n`).all({ project }) as Row[];

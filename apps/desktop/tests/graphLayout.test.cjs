@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const ts = require("typescript");
-const compiled = ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src/graph/layout.ts"), "utf8"), {
+const compiled = ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src/graph/positioning.ts"), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText;
 const layout = {};
@@ -103,4 +103,29 @@ test("mixed cycles and long edges never route through unrelated cards", () => {
       }
     }
   }
+});
+
+test("the unified positioning entry point reuses settled geometry and anchors selections across structural refreshes", () => {
+  const g = graph(["Root", "A", "B"], [["Root", "A"], ["A", "B"]]);
+  const sizes = new Map(Object.keys(g.methods).map(id => [id, size()]));
+  const first = layout.positionMethodGraph("p", g, sizes, "B", null);
+  const repeated = layout.positionMethodGraph("p", { ...g }, sizes, "B", first);
+  assert.equal(repeated.layout, first.layout);
+  const changed = graph(["Root", "A", "B", "New"], [["Root", "A"], ["A", "B"], ["Root", "New"]]);
+  const resized = new Map(sizes); resized.set("A", { width: 500, height: 80 });
+  const next = layout.positionMethodGraph("p", changed, resized, "B", repeated);
+  assert.deepEqual(next.layout.positions.get("B"), first.layout.positions.get("B"));
+  for (const route of next.layout.routes.values()) assert.ok(route.every(p => Number.isFinite(p.x) && Number.isFinite(p.y)));
+  const fresh = layout.positionMethodGraph("another", changed, resized, "B", repeated);
+  assert.equal(fresh.projectId, "another");
+});
+
+
+test("shared edge routing attaches measured handles and keeps execution labels between them", () => {
+  const points = [{ x: 0, y: 0 }, { x: 70, y: 0 }, { x: 70, y: 100 }, { x: 100, y: 100 }];
+  const original = structuredClone(points);
+  const rendered = layout.renderEdgeRoute(points, { x: 10, y: 20 }, { x: 110, y: 120 }, true);
+  assert.equal(rendered.path, "M 10 20 L 70 20 L 70 120 L 110 120");
+  assert.deepEqual(rendered.label, { x: 70, y: 70 });
+  assert.deepEqual(points, original, "rendering must not mutate the cached layout");
 });

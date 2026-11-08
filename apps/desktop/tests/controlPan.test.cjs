@@ -73,7 +73,7 @@ test("Default and Diff method canvases attach the shared Control gesture without
   const dependencies = { react, "react/jsx-runtime": { jsx, jsxs: jsx },
     reactflow: { __esModule: true, default: "ReactFlow", Background: "Background", Controls: "Controls" },
     "../graph/adapter": { toReactFlowNodes: () => [], toReactFlowEdges: () => [], applySelection: (nodes, edges) => ({ nodes, edges }), applyDiff: (nodes, edges) => ({ nodes, edges }) },
-    "../graph/layout": { computeLayeredLayout: () => ({ positions: new Map(), routes: new Map() }) },
+    "../graph/positioning": { positionMethodGraph: () => ({ layout: { positions: new Map(), routes: new Map() } }) },
     "../graph/useControlPan": { useControlPan(value) { calls.push(value); return handlers; } },
     "./MethodNode": { MethodNode: "MethodNode" }, "./LayeredEdge": { LayeredEdge: "LayeredEdge" },
   };

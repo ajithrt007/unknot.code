@@ -213,6 +213,7 @@ export class GraphService {
   checkoutBranch(projectId: string, ref: string) { return this.gitDiff.checkout(projectId, ref); }
   setDiff(projectId: string, request: DiffRequest | null) { this.gitDiff.configure(projectId, request); }
   diffGraph(projectId: string, comparison: string, selected?: string | null) { this.requireOpen(projectId); return this.gitDiff.graph(projectId, comparison, selected); }
+  methodDiffSource(projectId: string, comparison: string, id: string) { this.requireOpen(projectId); return this.gitDiff.methodSource(projectId, comparison, id); }
   baselineSource(projectId: string, comparison: string, id: string) { return this.gitDiff.source(projectId, comparison, id); }
   pollGit() { return this.gitDiff.poll(); }
   async dispose(): Promise<void> {

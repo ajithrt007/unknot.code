@@ -1,6 +1,11 @@
+/**
+ * Graph geometry lives here: sizes, cycle groups, columns, row ordering, refresh
+ * stability, nested execution regions, and the routes between cards.
+ * React components only measure cards and render the returned coordinates.
+ */
 import type { ExecutionHierarchy } from "../domain/executionFlow";
 import type { ExecutionFlow, FlowNode } from "../domain/method";
-import type { MethodGraph } from "../domain/method";
+import type { MethodGraph, MethodNode } from "../domain/method";
 
 export interface Point {
   x: number;
@@ -14,6 +19,73 @@ export interface GraphLayout {
   positions: Map<string, Point>;
   routes: Map<string, Point[]>;
 }
+
+/** Estimate the first paint; measured card dimensions replace this on the next pass. */
+export function estimateNodeSize(method: MethodNode): NodeSize {
+  const longest = Math.max((method.containing_type ?? "").length, `${method.name}${method.arguments}`.length);
+  const textWidth = longest * 7.5;
+  const width = Math.min(560, Math.max(160, Math.ceil(textWidth) + 33));
+  const wrappedRows = Math.max(1, Math.ceil(textWidth / Math.max(width - 33, 1)));
+  return { width, height: 44 + wrappedRows * 16 };
+}
+
+export function topLeftMostNodeId(nodes: { id: string; position: Point }[]): string | null {
+  return nodes.reduce<{ id: string; position: Point } | null>((best, node) => !best
+    || node.position.x < best.position.x || node.position.x === best.position.x && node.position.y < best.position.y ? node : best, null)?.id ?? null;
+}
+
+export interface MethodLayoutState {
+  projectId: string; key: string; selectedId: string | null; layout: GraphLayout;
+}
+
+/** Reuse settled geometry, and keep the selected card fixed when a refresh changes it. */
+export function positionMethodGraph(projectId: string, graph: MethodGraph, sizes: Map<string, NodeSize>,
+  selectedId: string | null, previous: MethodLayoutState | null): MethodLayoutState {
+  const sizeOf = (id: string) => sizes.get(id) ?? estimateNodeSize(graph.methods[id]);
+  const key = JSON.stringify([
+    Object.keys(graph.methods).sort().map(id => [id, sizeOf(id)]),
+    graph.edges.map(edge => [edge.source, edge.target, edge.kind]).sort(),
+  ]);
+  const cached = previous?.projectId === projectId ? previous : null;
+  if (cached?.key === key) return { ...cached, selectedId };
+  const layout = computeLayeredLayout(graph, sizeOf, cached?.layout.positions);
+  const before = selectedId && cached?.selectedId === selectedId ? cached.layout.positions.get(selectedId) : undefined;
+  const after = selectedId ? layout.positions.get(selectedId) : undefined;
+  if (before && after) {
+    const dx = before.x - after.x, dy = before.y - after.y;
+    for (const point of layout.positions.values()) { point.x += dx; point.y += dy; }
+    for (const route of layout.routes.values()) for (const point of route) { point.x += dx; point.y += dy; }
+  }
+  return { projectId, key, selectedId, layout };
+}
+
+/** React Flow nested cards use coordinates relative to their enclosing region. */
+export function positionWithinParent(positions: Map<string, Point>, id: string, parent?: string): Point {
+  const point = positions.get(id)!;
+  const origin = parent ? positions.get(parent)! : { x: 0, y: 0 };
+  return { x: point.x - origin.x, y: point.y - origin.y };
+}
+
+export function nodeCenter(position: Point, size: { width?: number | null; height?: number | null }): Point {
+  return { x: position.x + (size.width ?? 180) / 2, y: position.y + (size.height ?? 60) / 2 };
+}
+
+export function executionStartViewport(position: Point, height: number, canvasHeight: number) {
+  const zoom = 0.85;
+  return { x: 24 - position.x * zoom, y: canvasHeight / 2 - (position.y + height / 2) * zoom, zoom };
+}
+
+/** Attach precomputed bends to the measured handle centers without moving the cards. */
+export function renderEdgeRoute(route: Point[] | undefined, source: Point, target: Point, execution = false) {
+  const points = route?.map(point => ({ ...point })) ?? [];
+  if (points.length < 2) return null;
+  points[0] = source; points[points.length - 1] = target;
+  if (points.length > 2) { points[1].y = source.y; points[points.length - 2].y = target.y; }
+  const label = execution && points.length > 4 ? { x: (points[2].x + points[3].x) / 2, y: points[2].y }
+    : execution ? { x: points[1].x, y: (source.y + target.y) / 2 } : points[Math.floor(points.length / 2)];
+  return { path: points.map((point, i) => `${i ? "L" : "M"} ${point.x} ${point.y}`).join(" "), label };
+}
+
 interface Unit {
   members: string[];
   width: number;
@@ -138,6 +210,7 @@ export function computeLayeredLayout(
     outgoing.get(edge.source)!.add(edge.target);
     incoming.get(edge.target)!.add(edge.source);
   }
+  // Collapse cycles first, so the remaining dependency graph can have columns.
   const groups = cycleGroups(ids, outgoing, incoming);
   const owner = new Map<string, number>();
   groups.forEach((members, i) => members.forEach(id => owner.set(id, i)));

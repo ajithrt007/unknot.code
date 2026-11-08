@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { backend } from "../api/client";
-import type { LoadedGraph, MethodSource, ProjectSummary, GitContext, DiffGraph, WorkspaceView } from "../domain/method";
+import type { LoadedGraph, MethodSource, ProjectSummary, GitContext, DiffGraph, WorkspaceView, MethodDiffSource } from "../domain/method";
 import { EditorDrafts } from "./editorDrafts";
 import { updateBreadcrumbs, type BreadcrumbEntry, type NavigationIntent } from "./breadcrumbs";
 
 export interface ProjectTab {
   id: string; title: string; loaded: LoadedGraph; selectedId: string | null;
-  source: MethodSource | null; loading: boolean; error: string | null;
+  source: MethodSource | null; sourceDiff: MethodDiffSource | null; loading: boolean; error: string | null;
   draft: string | null;
   view: WorkspaceView; git: GitContext | null; targetRef: string; repositoryBusy: boolean; repositoryError: string | null;
   diff: DiffGraph | null; diffStatus: "idle" | "updating" | "ready" | "error"; diffError: string | null;
@@ -18,6 +18,13 @@ const key = (id: string) => `codegraph:lastSelected:${id}`;
 function stored(id: string): string | null { try { return localStorage.getItem(key(id)); } catch { return null; } }
 function remember(id: string, method: string | null): void {
   try { if (method) localStorage.setItem(key(id), method); else localStorage.removeItem(key(id)); } catch { /* Optional UI preference. */ }
+}
+const targetKey = (id: string) => `codegraph:comparisonTarget:${id}`;
+function storedTarget(id: string): string {
+  try { return localStorage.getItem(targetKey(id)) ?? ""; } catch { return ""; }
+}
+function rememberTarget(id: string, ref: string): void {
+  try { if (ref) localStorage.setItem(targetKey(id), ref); else localStorage.removeItem(targetKey(id)); } catch { /* Optional UI preference. */ }
 }
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -52,7 +59,8 @@ export function useWorkspace() {
     const diffMode = existing?.view.startsWith("diff-") ?? false;
     const diff = comparison ?? existing?.diff;
     if (diffMode && !diff) return false;
-    const historical = !!id && diffMode && diff?.node_changes[id] === "removed";
+    const change = id && diffMode ? diff?.node_changes[id] : undefined;
+    const historical = change === "removed";
     if (intent.kind === "breadcrumb" && existing?.breadcrumbs[intent.index]?.id !== id) return false;
     const refresh = intent.kind === "refresh";
     const changingMethod = existing && existing.selectedId !== id;
@@ -72,20 +80,24 @@ export function useWorkspace() {
     setTabs(current => current.map(tab => tab.id === projectId ? {
       ...tab, selectedId: id,
       source: refresh || !changingMethod ? tab.source : null,
+      sourceDiff: null,
       draft: changingMethod ? null : tab.draft,
     } : tab));
     try {
       let sourceError: string | null = null;
+      let sourceDiff: MethodDiffSource | null = null;
       const [graph, source] = await Promise.all([
         diffMode && diff ? backend.getDiffGraph(projectId, diff.comparison_id, historical ? null : id).then(result => result.graph) : id ? backend.getFocusGraph(projectId, id) : backend.getRoots(projectId).then(result => result.graph),
-        id && !keepDraft ? (historical && diff ? backend.getBaselineSource(projectId, diff.comparison_id, id) : backend.getMethodSource(projectId, id)).catch(error => { sourceError = message(error); return null; }) : Promise.resolve(null),
+        id && !keepDraft ? (change && diff ? backend.getMethodDiffSource(projectId, diff.comparison_id, id).then(result => {
+          sourceDiff = result; return result.modified ?? result.original;
+        }) : backend.getMethodSource(projectId, id)).catch(error => { sourceError = change ? "Could not load code comparison." : message(error); return null; }) : Promise.resolve(null),
       ]);
       if (generations.current.get(projectId) !== generation) return false;
       if (id && !graph.methods[id]) throw new Error(`Focused method missing from graph: ${id}`);
       const preserveDraft = drafts.current.get(projectId, id) !== undefined;
-      if (source && !preserveDraft && id && !historical) sourceVersions.current.set(projectId + "\0" + id, source.version);
+      if (source && !preserveDraft && id && !change) sourceVersions.current.set(projectId + "\0" + id, source.version);
       setTabs(current => current.map(tab => tab.id === projectId ? {
-        ...tab, loaded: { ...tab.loaded, graph },
+        ...tab, loaded: { ...tab.loaded, graph }, sourceDiff,
         source: keepDraft || preserveDraft || (refresh && sourceError) ? tab.source : source,
         error: sourceError,
         breadcrumbs: updateBreadcrumbs(tab.breadcrumbs, graph, id, navigation),
@@ -177,14 +189,15 @@ export function useWorkspace() {
       }
       setTabs(current => current.map(t => t.id === status.project_id ? {
         ...t, git: status.context, repositoryBusy: busy, repositoryError: status.unavailable ?? null,
-        ...(busy ? { source: null, selectedId: null, breadcrumbs: [], focusRequest: null } : {}),
+        ...(busy ? { source: null, sourceDiff: null, selectedId: null, breadcrumbs: [], focusRequest: null } : {}),
         ...(status.error ? { error: status.error } : {}),
         ...(!status.context && t.view.startsWith("diff-") ? { view: "default" as const, diff: null } : {}),
       } : t));
     });
     const diff = backend.onDiffStatus(status => {
+      if (status.status !== "ready") generations.current.set(status.project_id, (generations.current.get(status.project_id) ?? 0) + 1);
       setTabs(current => current.map(tab => tab.id === status.project_id ? {
-        ...tab, diffStatus: status.status, diffError: status.error ?? null,
+        ...tab, ...(status.status !== "ready" ? { sourceDiff: null } : {}), diffStatus: status.status, diffError: status.error ?? null,
         ...(status.result ? { diff: status.result } : {}),
       } : tab));
       if (status.result) {
@@ -211,9 +224,9 @@ export function useWorkspace() {
       const existing = current.find(tab => tab.id === loaded.project_id);
       if (existing) return current;
       const title = loaded.source_path.split(/[\\/]/).pop()?.replace(/\.(sln|csproj)$/i, "") || "Project";
-      return [...current, { id: loaded.project_id, title, loaded, selectedId: null, source: null,
+      return [...current, { id: loaded.project_id, title, loaded, selectedId: null, source: null, sourceDiff: null,
         loading: ["queued", "indexing"].includes(loaded.status), error: loaded.error, draft: null,
-        breadcrumbs: [], focusRequest: null, view: "default", git: null, targetRef: "", repositoryBusy: false, repositoryError: null, diff: null, diffStatus: "idle", diffError: null }];
+        breadcrumbs: [], focusRequest: null, view: "default", git: null, targetRef: storedTarget(loaded.project_id), repositoryBusy: false, repositoryError: null, diff: null, diffStatus: "idle", diffError: null }];
     });
     void backend.getGitContext?.(loaded.project_id).then(git => {
       setTabs(current => current.map(tab => tab.id === loaded.project_id ? { ...tab, git } : tab));
@@ -246,7 +259,7 @@ export function useWorkspace() {
     removeTab(id); void backend.closeProject(id).catch(console.error);
   }, [removeTab]);
   const deleteProject = useCallback(async (id: string) => {
-    try { await backend.deleteProject(id); removeTab(id); remember(id, null); await reloadProjects(); }
+    try { await backend.deleteProject(id); removeTab(id); remember(id, null); rememberTarget(id, ""); await reloadProjects(); }
     catch (error) { window.alert(message(error)); }
   }, [removeTab, reloadProjects]);
   const changeDraft = useCallback((projectId: string, methodId: string, code: string) => {
@@ -287,7 +300,7 @@ export function useWorkspace() {
     const tab = tabsRef.current.find(t => t.id === projectId);
     if (!tab || tab.view === view || tab.repositoryBusy || view.startsWith("diff-") && !tab.git) return;
     generations.current.set(projectId, (generations.current.get(projectId) ?? 0) + 1);
-    setTabs(current => current.map(t => t.id === projectId ? { ...t, view, diffError: null,
+    setTabs(current => current.map(t => t.id === projectId ? { ...t, view, sourceDiff: null, diffError: null,
       breadcrumbs: view.startsWith("diff-") ? t.breadcrumbs : t.breadcrumbs.filter(crumb => !crumb.id.startsWith("baseline:")),
       diffStatus: view.startsWith("diff-") ? "updating" : "idle",
       ...(!view.startsWith("diff-") && t.selectedId?.startsWith("baseline:") ? { selectedId: null, source: null, breadcrumbs: [], focusRequest: null } : {}),
@@ -298,8 +311,11 @@ export function useWorkspace() {
   }, []);
   const setTarget = useCallback((projectId: string, targetRef: string) => {
     const tab = tabsRef.current.find(t => t.id === projectId);
-    setTabs(current => current.map(t => t.id === projectId ? { ...t, targetRef } : t));
-    if (tab?.view === "diff-branch") void backend.setDiff(projectId, { mode: "branch", target_ref: targetRef })
+    rememberTarget(projectId, targetRef);
+    if (tab?.view === "diff-branch") generations.current.set(projectId, (generations.current.get(projectId) ?? 0) + 1);
+    setTabs(current => current.map(t => t.id === projectId ? { ...t, targetRef,
+      ...(t.view === "diff-branch" ? { sourceDiff: null, diffStatus: "updating" as const } : {}) } : t));
+    if (tab?.view === "diff-branch") void backend.setDiff(projectId, targetRef ? { mode: "branch", target_ref: targetRef } : null)
       .catch(error => setTabs(current => current.map(t => t.id === projectId ? { ...t, diffStatus: "error", diffError: message(error) } : t)));
   }, []);
   const checkoutBranch = useCallback(async (projectId: string, ref: string) => {

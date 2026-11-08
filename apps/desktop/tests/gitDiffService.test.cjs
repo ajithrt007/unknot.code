@@ -43,9 +43,19 @@ test("real Roslyn baselines cache, refresh, retain removed source, and survive c
   const removed = Object.keys(changed.result.node_changes).find(id => changed.result.node_changes[id] === "removed");
   assert.match((await service.baselineSource(id, changed.comparison_id, removed)).code, /void Old/);
   assert.ok((await service.diffGraph(id, changed.comparison_id)).graph.methods[removed]);
+  const sourcePair = await service.methodDiffSource(id, changed.comparison_id, removed);
+  assert.equal(sourcePair.change, "removed"); assert.match(sourcePair.original.code, /void Old/); assert.equal(sourcePair.modified, null);
+  const added = Object.keys(changed.result.node_changes).find(key => changed.result.node_changes[key] === "added");
+  const addedPair = await service.methodDiffSource(id, changed.comparison_id, added);
+  assert.equal(addedPair.original, null); assert.match(addedPair.modified.code, /void Added/);
+  const modified = Object.keys(changed.result.node_changes).find(key => changed.result.node_changes[key] === "modified");
+  const modifiedPair = await service.methodDiffSource(id, changed.comparison_id, modified);
+  assert.match(modifiedPair.original.code, /Old\(\)/); assert.match(modifiedPair.modified.code, /Added\(\)/);
+
   statuses.length = 0; service.setDiff(id, { mode: "uncommitted" });
   const cached = await until(() => statuses.find(s => s.status === "ready") || statuses.find(s => s.status === "error"));
   assert.ok(cached.result.graph.methods[removed]);
+  await assert.rejects(service.methodDiffSource(id, changed.comparison_id, removed), /outdated/);
   statuses.length = 0; service.setDiff(id, { mode: "branch", target_ref: "refs/heads/feature" });
   const branch = await until(() => statuses.find(s => s.status === "ready") || statuses.find(s => s.status === "error"));
   assert.equal(branch.status, "ready", branch.error);

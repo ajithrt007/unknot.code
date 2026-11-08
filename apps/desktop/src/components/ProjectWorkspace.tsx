@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { graphColorVariables } from "../graph/colors";
 import { DependencyWarnings } from "./DependencyWarnings";
 import { BranchControls } from "./BranchControls";
 import { ExecutionFlowView } from "./ExecutionFlowView";
 import { GraphView } from "./GraphView";
 import { ClassExplorer } from "./ClassExplorer";
+import { MethodDiffEditor } from "./MethodDiffEditor";
 import { MethodEditor } from "./MethodEditor";
 import { SearchPalette } from "./SearchPalette";
 import { PanelDivider } from "./PanelDivider";
@@ -47,6 +49,7 @@ export function ProjectWorkspace({
     ? (tab.loaded.graph.methods[tab.selectedId] ?? null)
     : null;
   const diffMode = tab.view.startsWith("diff-");
+  const changedSelection = !!tab.selectedId && diffMode && !!tab.diff?.node_changes[tab.selectedId];
   const historical = !!tab.selectedId && diffMode && tab.diff?.node_changes[tab.selectedId] === "removed";
   const [reveal, setReveal] = useState<{ id: string; revision: string; location: SourceLocation; nonce: number } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -128,6 +131,7 @@ export function ProjectWorkspace({
 
   return (
     <section className="project-workspace" ref={container} style={{
+      ...graphColorVariables,
       gridTemplateColumns: `${widths.explorer}px ${layout.explorerOpen ? dividerWidth : 0}px minmax(0, 1fr) ${layout.editorOpen ? dividerWidth : 0}px ${widths.editor}px`,
     }}>
       {searchOpen && (
@@ -164,15 +168,14 @@ export function ProjectWorkspace({
           onNavigate={id => { void onSelect(id, { kind: "traverse" }); }} onReveal={location => { if (!layout.editorOpen) onTogglePanel("editor"); if (tab.selectedId) setReveal(current => ({ id: tab.selectedId!, revision: tab.loaded.revision, location, nonce: (current?.nonce ?? 0) + 1 })); }} />}
         {diffMode && <div className="diff-legend" role="status">
           {tab.view === "diff-branch" && !tab.targetRef ? "Choose a branch to compare against" : tab.diffStatus === "updating" ? "Updating comparison… Previous results are outdated." : tab.diffStatus === "error" ? "Something went wrong." : tab.diff ? <>
-            <span className="diff-added">+{tab.diff.counts.added} added</span>
-            <span className="diff-modified">{tab.diff.counts.modified} modified</span>
-            <span className="diff-removed">−{tab.diff.counts.removed} removed</span>
-            <span>Outline: affected caller</span>
+            <span>+{tab.diff.counts.added} added</span>
+            <span>{tab.diff.counts.modified} modified</span>
+            <span>−{tab.diff.counts.removed} removed</span>
+            <span className="diff-impact-changed">Changed methods</span><span className="diff-impact-affected">Affected callers</span>
             {!Object.values(tab.diff.counts).some(Boolean) && <strong>No changed methods</strong>}
           </> : "Preparing comparison…"}
         </div>}
-        {!tab.repositoryBusy && !tab.repositoryError && <DependencyWarnings current={tab.loaded.warnings}
-          baseline={diffMode && tab.diffStatus === "ready" ? tab.diff?.warnings : undefined} />}
+        {!diffMode && !tab.repositoryBusy && !tab.repositoryError && <DependencyWarnings current={tab.loaded.warnings} />}
         {(tab.repositoryBusy || tab.repositoryError) && <div className="repository-overlay" role="status">{tab.repositoryError ?? "Updating after branch switch…"}</div>}
         {tab.loading && !tab.repositoryBusy && (
           <div className="refresh-indicator">Refreshing graph…</div>
@@ -181,7 +184,11 @@ export function ProjectWorkspace({
       </main>
       {divider("editor")}
       <div id="editor-panel" className="workspace-panel workspace-panel--editor" hidden={!layout.editorOpen}>
-        <MethodEditor
+        {changedSelection ? <MethodDiffEditor
+          method={selected} comparison={tab.diffStatus === "ready" ? tab.sourceDiff : null}
+          pending={tab.repositoryBusy || tab.loading || tab.diffStatus === "updating" || tab.diffStatus === "ready" && !tab.sourceDiff && !tab.error}
+          failed={tab.diffStatus === "error" || !!tab.error || !!tab.repositoryError}
+        /> : <MethodEditor
           reveal={reveal?.id === tab.selectedId && reveal.revision === tab.loaded.revision && tab.draft === null ? reveal : undefined}
           baselineLabel={historical ? `Removed · baseline ${tab.diff?.baseline_sha?.slice(0, 8)}` : undefined}
           method={tab.repositoryBusy || tab.repositoryError ? null : selected}
@@ -191,7 +198,7 @@ export function ProjectWorkspace({
           onDraft={(code) => onDraft(selected!.id, code)}
           onReload={() => onReloadSource(selected!.id)}
           onSave={(code) => onSave(selected!.id, code)}
-        />
+        />}
       </div>
       <footer className="bottom-bar">
         <button

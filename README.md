@@ -37,7 +37,8 @@ Click it to switch branches or choose a comparison target. Branches are grouped
 by Local and remote name; only references already available locally are listed.
 Remote checkout uses or creates a local tracking branch. Switching preserves edits
 when Git can carry them safely and refuses overwrites; it never forces or stashes.
-All open projects in that checkout reindex after a switch.
+All open projects in that checkout reindex after a switch. The current checkout
+persists in Git, and each project remembers its comparison target across sessions.
 
 View offers Default, Diff view: Uncommitted changes, Diff view: Compare with branch,
 and Code execution flow view. Git controls and both diff modes are hidden outside
@@ -46,7 +47,9 @@ unstaged, and non-ignored untracked source. Branch comparison uses the shared
 ancestor with the selected branch and includes saved uncommitted edits.
 
 Diff nodes show added/modified/removed badges and their complete caller chains,
-including historical callers of removed methods. Removed source is read-only.
+including historical callers of removed methods. Changed methods open a read-only
+Git-style code comparison with baseline and saved declarations. Added and removed
+methods have an empty side. Affected callers retain the normal source viewer.
 Comments and formatting inside methods count; line shifts and line-ending-only
 changes do not. Signature changes appear as removal plus addition.
 
@@ -57,6 +60,18 @@ baseline changes, and deleted on project close. SQLite drops the tables when the
 connection closes. Exported source folders are removed after analysis. Comparisons
 do not checkout, fetch, or modify the working tree. Historical builds that need
 unavailable external source or submodules report an error instead of mixing code.
+
+## Graph positioning and colors
+
+`apps/desktop/src/graph/positioning.ts` owns graph geometry: card size estimates,
+cycle grouping, dependency columns, row ordering, clearance, edge routes, nested
+execution regions, and preserving the selected card on refresh. Components measure
+cards and render the returned coordinates. The algorithm includes short comments
+at each stage.
+
+`apps/desktop/src/graph/colors.ts` is the graph color config. Diff changes use violet
+and affected callers use pink. Added/modified/removed labels remain green/yellow/red;
+edges keep Default-view styling. Dependency warnings are hidden in Diff views.
 
 ## Architecture and indexing
 

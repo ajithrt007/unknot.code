@@ -66,6 +66,17 @@ export interface MethodSource {
   version: string;
 }
 
+/** Declaration snapshots belonging to one completed Git comparison. */
+export interface MethodDiffSource {
+  comparison_id: string;
+  baseline_sha: string | null;
+  change: DiffChange;
+  original: MethodSource | null;
+  modified: MethodSource | null;
+  original_path: string | null;
+  modified_path: string | null;
+}
+
 export interface SearchMatch {
   method: MethodNode;
   line_number: number;

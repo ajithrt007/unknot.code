@@ -15,10 +15,11 @@ function load(file, requireModule) {
   return exports;
 }
 const { flowMatchesSource } = load("workspace/executionFlow.ts");
-const { computeFlowLayout, flowNodeSize } = load("graph/layout.ts");
+const { computeFlowLayout, flowNodeSize } = load("graph/positioning.ts");
 const { executionHierarchy, groupExecutionFlow } = load("domain/executionFlow.ts");
 const { toExecutionFlow } = load("graph/adapter.ts", name => {
-  if (name === "./layout") return load("graph/layout.ts");
+  if (name === "./colors") return load("graph/colors.ts");
+  if (name === "./positioning") return load("graph/positioning.ts");
   if (name === "../domain/executionFlow") return { executionHierarchy, groupExecutionFlow };
   if (name === "../domain/method") return load("domain/method.ts");
   throw new Error(`Unexpected dependency: ${name}`);
@@ -345,6 +346,7 @@ function viewFixture(t) {
     requests.push({ project, method, revision, resolve, reject }); return promise;
   } };
   const { ExecutionFlowView } = load("components/ExecutionFlowView.tsx", name => {
+    if (name === "../graph/positioning") return load("graph/positioning.ts");
     if (name === "../graph/useControlPan") return { useControlPan: () => ({}) };
     if (name === "react") return react;
     if (name === "react/jsx-runtime") return { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };

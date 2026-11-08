@@ -24,7 +24,7 @@ function MethodNodeView({ data }: NodeProps<MethodNodeData>) {
       <div className="method-node__type" style={{ borderLeft: `3px solid ${data.classColor}`, paddingLeft: 6 }}>{data.method.containing_type}</div>
       <div className="method-node__name">{methodLabel(data.method)}</div>
       {data.diffChange && <span className={`method-diff-badge diff-${data.diffChange}`}>{data.diffChange}</span>}
-      {data.affected && <span className="method-diff-badge" title="Calls a changed method, directly or indirectly">Affected caller</span>}
+      {data.affected && <span className="method-diff-badge method-diff-badge--affected" title="Calls a changed method, directly or indirectly">Affected caller</span>}
       <Handle
         type="source"
         position={Position.Right}

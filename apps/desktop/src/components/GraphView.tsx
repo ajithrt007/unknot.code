@@ -23,16 +23,13 @@ import {
   applyDiff,
   toReactFlowEdges,
   toReactFlowNodes,
-  topLeftMostNodeId,
-  estimateNodeSize,
-  type NodeSize,
   type RFCallEdge,
   type RFMethodNode,
 } from "../graph/adapter";
 import type { MethodGraph, DiffGraph } from "../domain/method";
 import { MethodNode } from "./MethodNode";
 import { LayeredEdge } from "./LayeredEdge";
-import { computeLayeredLayout, type GraphLayout } from "../graph/layout";
+import { positionMethodGraph, topLeftMostNodeId, nodeCenter, type NodeSize, type MethodLayoutState } from "../graph/positioning";
 import { useControlPan } from "../graph/useControlPan";
 
 const nodeTypes = { method: MethodNode };
@@ -68,31 +65,11 @@ export function GraphView({
   const measuredRef = useRef(measuredSizes);
   measuredRef.current = measuredSizes;
 
-  const layoutCache = useRef<{ projectId: string; key: string; selectedId: string | null; layout: GraphLayout } | null>(null);
+  const layoutCache = useRef<MethodLayoutState | null>(null);
   const layout = useMemo(() => {
-    const sizeOf = (id: string) => measuredSizes.get(id) ?? estimateNodeSize(visibleGraph.methods[id]);
-    const key = JSON.stringify([
-      Object.keys(visibleGraph.methods).sort().map(id => [id, sizeOf(id)]),
-      visibleGraph.edges.map(e => [e.source, e.target, e.kind]).sort(),
-    ]);
-    const cached = layoutCache.current;
-    // Metadata refreshes with the same structure keep their exact positions.
-    if (cached?.projectId === projectId && cached.key === key) {
-      cached.selectedId = selectedId;
-      return cached.layout;
-    }
-    const previous = cached?.projectId === projectId ? cached.layout.positions : undefined;
-    const next = computeLayeredLayout(visibleGraph, sizeOf, previous);
-    // Keep the selected card under the same screen point during background updates.
-    const before = selectedId && cached?.selectedId === selectedId ? previous?.get(selectedId) : undefined;
-    const after = selectedId ? next.positions.get(selectedId) : undefined;
-    if (before && after) {
-      const dx = before.x - after.x; const dy = before.y - after.y;
-      for (const point of next.positions.values()) { point.x += dx; point.y += dy; }
-      for (const route of next.routes.values()) for (const point of route) { point.x += dx; point.y += dy; }
-    }
-    layoutCache.current = { projectId, key, selectedId, layout: next };
-    return next;
+    const next = positionMethodGraph(projectId, visibleGraph, measuredSizes, selectedId, layoutCache.current);
+    layoutCache.current = next;
+    return next.layout;
   }, [visibleGraph, measuredSizes, projectId, selectedId]);
   const baseNodes = useMemo<RFMethodNode[]>(
     () => toReactFlowNodes(visibleGraph, measuredSizes, layout),
@@ -138,11 +115,10 @@ export function GraphView({
       if (!instance || !nodeIdsRef.current.has(id)) return false;
       const internal = instance.getNode(id);
       if (!internal) return false;
-      const width = internal.width ?? 180;
-      const height = internal.height ?? 60;
       const base =
         internal.positionAbsolute ?? internal.position ?? { x: 0, y: 0 };
-      void instance.setCenter(base.x + width / 2, base.y + height / 2, {
+      const centre = nodeCenter(base, internal);
+      void instance.setCenter(centre.x, centre.y, {
         zoom: instance.getZoom(),
         duration: 300,
       });

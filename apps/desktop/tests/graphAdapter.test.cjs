@@ -14,9 +14,11 @@ function load(relative, requireModule) {
   return exports;
 }
 const domain = load("domain/method.ts");
-const layout = load("graph/layout.ts");
-const { toReactFlowEdges, applySelection, estimateNodeSize } = load("graph/adapter.ts", name => {
-  if (name === "./layout") return layout;
+const layout = load("graph/positioning.ts");
+const { estimateNodeSize } = layout;
+const { toReactFlowEdges, applySelection } = load("graph/adapter.ts", name => {
+  if (name === "./positioning") return layout;
+  if (name === "./colors") return load("graph/colors.ts");
   if (name === "../domain/executionFlow") return load("domain/executionFlow.ts");
   assert.equal(name, "../domain/method"); return domain;
 });
@@ -54,4 +56,18 @@ test("selection highlighting preserves inferred-edge styling", () => {
   assert.equal(selected[1].style.strokeDasharray, "5 4");
   assert.equal(selected[2].style.strokeDasharray, "5 4");
   assert.equal(selected[2].data.role, "caller");
+});
+
+test("all diff changes share the configured violet and affected callers use pink without restyling edges", () => {
+  const { GRAPH_COLORS } = load("graph/colors.ts");
+  const adapter = load("graph/adapter.ts", name => name === "./colors" ? { GRAPH_COLORS }
+    : name === "./positioning" ? layout : name === "../domain/executionFlow" ? load("domain/executionFlow.ts") : domain);
+  const nodes = ["Added", "Modified", "Removed", "Caller", "Context"].map(id => ({ id, data: { role: id === "Modified" ? "selected" : "caller", classColor: "old" } }));
+  const edges = toReactFlowEdges(graph);
+  const result = adapter.applyDiff(nodes, edges, { node_changes: { Added: "added", Modified: "modified", Removed: "removed" }, affected_ids: ["Caller"], edge_changes: { [edges[0].id]: "removed" } });
+  for (const id of ["Added", "Modified", "Removed"]) assert.equal(result.nodes.find(n => n.id === id).data.classColor, GRAPH_COLORS.changed);
+  assert.equal(result.nodes.find(n => n.id === "Caller").data.classColor, GRAPH_COLORS.affectedCaller);
+  assert.equal(result.nodes.find(n => n.id === "Caller").data.role, "default");
+  assert.equal(result.nodes.find(n => n.id === "Modified").data.role, "selected");
+  assert.equal(result.edges, edges); assert.deepEqual(result.edges, edges);
 });
