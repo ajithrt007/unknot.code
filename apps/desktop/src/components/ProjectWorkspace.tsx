@@ -158,12 +158,16 @@ export function ProjectWorkspace({
           onSelect={id => { void onSelect(id, { kind: "traverse" }); }}
           focusRequest={tab.focusRequest}
           diff={diffMode ? tab.diff ?? undefined : undefined}
+          onToggleEditor={() => onTogglePanel("editor")}
+          rightInset={layout.editorOpen ? widths.editor + dividerWidth : 0}
         />
         </div>
         {tab.view === "execution" && <ExecutionFlowView
           projectId={tab.id} methodId={historical ? null : tab.selectedId} revision={tab.loaded.revision}
           source={historical ? null : tab.source} pending={tab.loading || tab.repositoryBusy || tab.draft !== null || focusedId !== tab.selectedId}
-          onNavigate={id => { void onSelect(id, { kind: "traverse" }); }} onReveal={location => { if (!layout.editorOpen) onTogglePanel("editor"); if (tab.selectedId) setReveal(current => ({ id: tab.selectedId!, revision: tab.loaded.revision, location, nonce: (current?.nonce ?? 0) + 1 })); }} />}
+          editorOpen={layout.editorOpen} onEditorOpenChange={open => { if (open !== layout.editorOpen) onTogglePanel("editor"); }}
+          rightInset={layout.editorOpen ? widths.editor + dividerWidth : 0}
+          onNavigate={id => { void onSelect(id, { kind: "traverse" }); }} onReveal={(location, openPanel = true) => { if (openPanel && !layout.editorOpen) onTogglePanel("editor"); if (tab.selectedId) setReveal(current => ({ id: tab.selectedId!, revision: tab.loaded.revision, location, nonce: (current?.nonce ?? 0) + 1 })); }} />}
         {diffMode && <div className="diff-legend" role="status">
           {tab.view === "diff-branch" && !tab.targetRef ? "Choose a branch to compare against" : tab.diffStatus === "updating" ? "Updating comparison… Previous results are outdated." : tab.diffStatus === "error" ? "Something went wrong." : tab.diff ? <>
             <span>+{tab.diff.counts.added} added</span>

@@ -3,7 +3,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
 const repo = path.resolve(__dirname, "../../../..");
-const binary = framework => path.join(repo, "packages/roslyn-bridge/bin/Debug", framework, process.platform === "win32" ? "RoslynBridge.exe" : "RoslynBridge");
+const binary = framework => path.join(repo, "packages/csharp-analyzer/bin/Debug", framework, process.platform === "win32" ? "CSharpAnalyzer.exe" : "CSharpAnalyzer");
 async function worker(t, framework = "net10.0") {
   const child = spawn(binary(framework), [], { stdio: ["pipe", "pipe", "pipe"] });
   let stderr = "", active;

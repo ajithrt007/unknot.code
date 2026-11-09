@@ -13,18 +13,19 @@ export function currentRid(): string {
   if (!platforms[os.platform()] || !["arm64", "x64"].includes(os.arch())) throw new Error("Unsupported analyzer platform");
   return `${platforms[os.platform()]}-${os.arch()}`;
 }
-export function exeName(): string { return `RoslynBridge${os.platform() === "win32" ? ".exe" : ""}`; }
+export function exeName(): string { return `CSharpAnalyzer${os.platform() === "win32" ? ".exe" : ""}`; }
 function isFile(file: string): boolean { try { return fs.statSync(file).isFile(); } catch { return false; } }
 export function locateHelper(resourceDirs: string[], framework: string): string {
-  const override = process.env.CODEGRAPH_ROSLYN_BRIDGE;
+  // Keep the former override working for existing development setups.
+  const override = process.env.CODEGRAPH_CSHARP_ANALYZER ?? process.env.CODEGRAPH_ROSLYN_BRIDGE;
   if (override) {
-    if (!isFile(override)) throw new Error(`CODEGRAPH_ROSLYN_BRIDGE is not a file: ${override}`);
+    if (!isFile(override)) throw new Error(`CODEGRAPH_CSHARP_ANALYZER is not a file: ${override}`);
     return override;
   }
-  const candidates = [...new Set(resourceDirs)].map(dir => path.join(dir, "roslyn-bridge", framework, exeName()));
-  candidates.push(path.resolve(__dirname, "../../../packages/roslyn-bridge/bin/Release", framework, currentRid(), "publish", exeName()));
+  const candidates = [...new Set(resourceDirs)].map(dir => path.join(dir, "csharp-analyzer", framework, exeName()));
+  candidates.push(path.resolve(__dirname, "../../../packages/csharp-analyzer/bin/Release", framework, currentRid(), "publish", exeName()));
   const helper = candidates.find(isFile);
-  if (!helper) throw new Error(`Analyzer ${framework}/${currentRid()} is missing. Run ./scripts/build-roslyn-bridge.sh ${currentRid()} and ./scripts/collect-roslyn-bridge.sh ${currentRid()}.`);
+  if (!helper) throw new Error(`Analyzer ${framework}/${currentRid()} is missing. Run ./scripts/build-csharp-analyzer.sh ${currentRid()} and ./scripts/collect-csharp-analyzer.sh ${currentRid()}.`);
   return helper;
 }
 

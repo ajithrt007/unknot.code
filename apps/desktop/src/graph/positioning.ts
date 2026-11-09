@@ -20,13 +20,11 @@ export interface GraphLayout {
   routes: Map<string, Point[]>;
 }
 
-/** Estimate the first paint; measured card dimensions replace this on the next pass. */
-export function estimateNodeSize(method: MethodNode): NodeSize {
-  const longest = Math.max((method.containing_type ?? "").length, `${method.name}${method.arguments}`.length);
-  const textWidth = longest * 7.5;
-  const width = Math.min(560, Math.max(160, Math.ceil(textWidth) + 33));
-  const wrappedRows = Math.max(1, Math.ceil(textWidth / Math.max(width - 33, 1)));
-  return { width, height: 44 + wrappedRows * 16 };
+// About fifty typical characters fit; text scrolls instead of changing the layout.
+export const METHOD_CARD_WIDTH = 420;
+export function estimateNodeSize(_method: MethodNode): NodeSize {
+  // Preserve the compact height estimate; measured content sets the actual height.
+  return { width: METHOD_CARD_WIDTH, height: 60 };
 }
 
 export function topLeftMostNodeId(nodes: { id: string; position: Point }[]): string | null {

@@ -15,8 +15,8 @@ the graph, Roslyn analyzes symbols, and SQLite stores the indexed graph locally.
 ```sh
 ./scripts/run-local.sh                         # build, stage, launch development
 ./scripts/run-local.sh --check-only
-./scripts/build-roslyn-bridge.sh osx-arm64     # publish both worker variants
-./scripts/collect-roslyn-bridge.sh osx-arm64   # stage both for packaging
+./scripts/build-csharp-analyzer.sh osx-arm64     # publish both worker variants
+./scripts/collect-csharp-analyzer.sh osx-arm64   # stage both for packaging
 
 # From apps/desktop:
 bun install
@@ -162,9 +162,9 @@ explorer and search results, including on inactive tabs.
 
 ## Configuration and trust
 
-`CODEGRAPH_ROSLYN_BRIDGE` optionally points at a custom **protocol-v1** executable
+`CODEGRAPH_CSHARP_ANALYZER` optionally points at a custom **protocol-v1** executable
 (development/testing); an invalid override produces an error. Otherwise resolution
-is the Electron-supplied resource directory at `roslyn-bridge/<net8.0|net10.0>/`,
+is the Electron-supplied resource directory at `csharp-analyzer/<net8.0|net10.0>/`,
 then the exact development RID publish directory. `CODEGRAPH_DOTNET` optionally
 selects the dotnet command; normal SDK and common GUI-install locations are checked.
 
@@ -175,8 +175,8 @@ can run repository-controlled build logic. This is not a sandboxed code viewer.
 
 ```sh
 # Repository root: build variants separately (also works without MSBuild node reuse).
-dotnet build packages/roslyn-bridge/RoslynBridge.csproj -f net8.0 --disable-build-servers
-dotnet build packages/roslyn-bridge/RoslynBridge.csproj -f net10.0 --disable-build-servers
+dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj -f net8.0 --disable-build-servers
+dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj -f net10.0 --disable-build-servers
 # apps/desktop:
 bun run test
 bun run db:check
@@ -194,7 +194,7 @@ project references, duplicate signatures, multi-targeting and incremental change
 
 Implementation phases: worker packaging/protocol → MSBuild solution indexing →
 generic revision storage → Electron scheduler/IPC → lazy renderer queries → tests
-and documentation. See `electron/`, `packages/roslyn-bridge/`, `src/` and `tests/`.
+and documentation. See `electron/`, `packages/csharp-analyzer/`, `src/` and `tests/`.
 
 ## Experimental local explanations
 
@@ -272,3 +272,22 @@ a downloaded update. macOS automatic installation requires code signing.
 See [the release guide](docs/RELEASING.md) for version tags, signing secrets,
 artifact formats, token configuration, and publishing drafts. The first release
 with the native updater is `3.3.0`; development builds do not check the feed.
+
+## Electron UI regression tests
+
+From `apps/desktop`, run `bun run test:e2e --headed` to build and watch the suite,
+or `bun run test:e2e --headless` to run without visible windows. Subsequent runs
+can use `bun run test:e2e:run --headed` or `--headless` against prepared builds.
+Open results with `bun run test:e2e:report`. CI always uses headless Electron on
+all four platform jobs (Linux uses Xvfb). See [the E2E guide](apps/desktop/tests/e2e/README.md).
+
+Graph colours, including focus, callers, callees, diff impact and execution flow,
+are configured in `apps/desktop/src/graph/colors.ts`. Method cards have fixed
+dimensions; overflowing names scroll on hover, focus or selection. Their full
+signatures include parameter types and names. Drag the canvas or use Control
+mouse navigation in any view; double-click a node to toggle its code panel.
+Execution flow also tracks individual block visits in a breadcrumb trail.
+
+`packages/` groups separately built source components in this repository.
+The C# analyzer is in `packages/csharp-analyzer/`, and its staged runtime assets
+are in `apps/desktop/resources/csharp-analyzer/`.

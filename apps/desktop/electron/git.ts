@@ -23,7 +23,7 @@ export async function discoverRepository(input: string): Promise<string | null> 
   while (true) {
     try {
       if (!(await fs.stat(directory)).isDirectory()) directory = path.dirname(directory);
-      return (await git(directory, ["rev-parse", "--show-toplevel"])).trim();
+      return path.normalize((await git(directory, ["rev-parse", "--show-toplevel"])).trim());
     } catch {
       const parent = path.dirname(directory);
       if (parent === directory) return null;

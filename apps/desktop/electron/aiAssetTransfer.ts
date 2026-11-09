@@ -7,7 +7,11 @@ import type { AIAsset } from "./aiAssets";
 
 export async function fileHash(file: string, signal: AbortSignal): Promise<string> {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(file, { signal })) hash.update(chunk);
+  signal.throwIfAborted();
+  const stream = createReadStream(file, { signal });
+  const closed = new Promise<void>(resolve => stream.once("close", resolve));
+  try { for await (const chunk of stream) hash.update(chunk); }
+  finally { stream.destroy(); await closed; }
   return hash.digest("hex");
 }
 

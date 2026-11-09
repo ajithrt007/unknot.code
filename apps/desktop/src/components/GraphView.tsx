@@ -12,6 +12,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactFlow, {
   Background,
   Controls,
+  ControlButton,
+  getNodesBounds,
+  getViewportForBounds,
   type Edge,
   type Node,
   type NodeMouseHandler,
@@ -29,7 +32,7 @@ import {
 import type { MethodGraph, DiffGraph } from "../domain/method";
 import { MethodNode } from "./MethodNode";
 import { LayeredEdge } from "./LayeredEdge";
-import { positionMethodGraph, topLeftMostNodeId, nodeCenter, type NodeSize, type MethodLayoutState } from "../graph/positioning";
+import { estimateNodeSize, positionMethodGraph, topLeftMostNodeId, nodeCenter, type NodeSize, type MethodLayoutState } from "../graph/positioning";
 import { useControlPan } from "../graph/useControlPan";
 
 const nodeTypes = { method: MethodNode };
@@ -43,6 +46,8 @@ interface GraphViewProps {
   onSelect: (id: string | null) => void;
   /** Center the viewport on this node. `nonce` re-triggers repeat focuses. */
   focusRequest: { id: string; nonce: number } | null;
+  onToggleEditor?: () => void;
+  rightInset?: number;
 }
 
 export function GraphView({
@@ -52,6 +57,8 @@ export function GraphView({
   selectedId,
   onSelect,
   focusRequest,
+  onToggleEditor,
+  rightInset = 0,
 }: GraphViewProps) {
   // The backend returns roots or the complete requested focus slice.
   const visibleGraph = graph;
@@ -92,7 +99,20 @@ export function GraphView({
   const handlePaneClick = useCallback(() => onSelect(null), [onSelect]);
 
   const [instance, setInstance] = useState<ReactFlowInstance | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const controlPan = useControlPan(instance);
+  const fitGraph = useCallback(() => {
+    const container = containerRef.current;
+    if (!instance || !container || baseNodes.length === 0) return;
+    const width = Math.max(1, container.clientWidth - rightInset);
+    const nodesWithSizes = baseNodes.map(node => {
+      const measured = instance.getNode(node.id);
+      const fallback = measuredRef.current.get(node.id) ?? estimateNodeSize(visibleGraph.methods[node.id]);
+      return { ...node, width: measured?.width || fallback.width, height: measured?.height || fallback.height };
+    });
+    const viewport = getViewportForBounds(getNodesBounds(nodesWithSizes), width, container.clientHeight, 0.1, 2, 0.1);
+    void instance.setViewport(viewport);
+  }, [instance, baseNodes, rightInset, visibleGraph]);
   // Projects whose initial viewport was already placed. First load centers
   // the top-left-most node; later arrivals center the selection instead.
   const placedRef = useRef<Set<string>>(new Set());
@@ -118,14 +138,14 @@ export function GraphView({
       const base =
         internal.positionAbsolute ?? internal.position ?? { x: 0, y: 0 };
       const centre = nodeCenter(base, internal);
-      void instance.setCenter(centre.x, centre.y, {
+      void instance.setCenter(centre.x + rightInset / (2 * instance.getZoom()), centre.y, {
         zoom: instance.getZoom(),
         duration: 300,
       });
       lastCenteredRef.current = id;
       return true;
     },
-    [instance],
+    [instance, rightInset],
   );
 
   // Harvest measured card dimensions after paint and feed them back into
@@ -204,7 +224,7 @@ export function GraphView({
   }, [focusRequest, focusNode]);
 
   return (
-    <div className="graph-view" {...controlPan}>
+    <div className="graph-view" ref={containerRef} {...controlPan}>
       <ReactFlow
         nodes={nodes as Node[]}
         edges={edges as Edge[]}
@@ -212,12 +232,20 @@ export function GraphView({
         edgeTypes={edgeTypes}
         onInit={setInstance}
         onNodeClick={handleNodeClick}
+        onNodeDoubleClick={() => onToggleEditor?.()}
+        zoomOnDoubleClick={false}
+        nodesDraggable={false}
+        panOnDrag
         onPaneClick={handlePaneClick}
         minZoom={0.1}
         proOptions={{ hideAttribution: true }}
       >
-        <Background />
-        <Controls />
+        <Background color="var(--graph-grid)" />
+        <Controls showFitView={false}>
+          <ControlButton className="react-flow__controls-fitview" title="fit view" aria-label="fit view" onClick={fitGraph}>
+            <svg viewBox="0 0 24 24"><path fill="currentColor" d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z" /></svg>
+          </ControlButton>
+        </Controls>
       </ReactFlow>
     </div>
   );

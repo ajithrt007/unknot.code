@@ -5,7 +5,7 @@
 // helpers exported here so the boundary stays clean.
 
 import type { CSSProperties } from "react";
-import { GRAPH_COLORS } from "./colors";
+import { GRAPH_COLORS, classColor } from "./colors";
 import { graphOps } from "../domain/method";
 import type { Edge, Node, MarkerType } from "reactflow";
 import { executionHierarchy, groupExecutionFlow } from "../domain/executionFlow";
@@ -41,16 +41,16 @@ export type RFCallEdge = Edge;
  * `[data-role]` CSS attribute selectors.
  */
 const EDGE_STYLE: Record<NodeRole, CSSProperties> = {
-  default: { stroke: "var(--border)", strokeWidth: 1.5, opacity: 0.4 },
-  selected: { stroke: "var(--accent)", strokeWidth: 2.5, opacity: 1 },
-  caller: { stroke: "var(--accent-caller)", strokeWidth: 2, opacity: 1 },
-  callee: { stroke: "var(--accent-callee)", strokeWidth: 2, opacity: 1 },
+  default: { stroke: "var(--graph-edge)", strokeWidth: 1.5, opacity: 0.4 },
+  selected: { stroke: "var(--graph-edge-selected)", strokeWidth: 2.5, opacity: 1 },
+  caller: { stroke: "var(--graph-caller)", strokeWidth: 2, opacity: 1 },
+  callee: { stroke: "var(--graph-callee)", strokeWidth: 2, opacity: 1 },
 };
 
 /** Opacity applied to nodes/edges outside the selection's impact tree. */
 export const DIMMED_NODE_OPACITY = 0.25;
 const DIMMED_EDGE_STYLE: CSSProperties = {
-  stroke: "var(--border)",
+  stroke: "var(--graph-edge)",
   strokeWidth: 1.5,
   opacity: 0.15,
 };
@@ -157,13 +157,6 @@ export function orderedClasses(graph: MethodGraph): ClassTreeItem[] {
   );
 }
 
-// A consistent type colour helps recognise classmates across different columns.
-function classColor(type: string): string {
-  let hash = 0;
-  for (const character of type) hash = (hash * 31 + character.charCodeAt(0)) | 0;
-  return `hsl(${((hash % 360) + 360) % 360}, 50%, 60%)`;
-}
-
 // Convert the computed layout into cards; measured sizes refine the first paint.
 export function toReactFlowNodes(
   graph: MethodGraph,
@@ -191,8 +184,8 @@ export function toReactFlowEdges(graph: MethodGraph, layout?: GraphLayout): RFCa
     animated: false,
     style: { ...EDGE_STYLE.default, ...(edge.kind === "calls" ? {} : { strokeDasharray: "5 4" }) },
     label: edge.kind === "calls" ? undefined : edge.kind,
-    labelStyle: { fill: "var(--fg-muted)", fontSize: 10 },
-    labelBgStyle: { fill: "var(--bg)" },
+    labelStyle: { fill: "var(--graph-edge-text)", fontSize: 10 },
+    labelBgStyle: { fill: "var(--graph-background)" },
     data: { role: "default", kind: edge.kind, points: layout?.routes.get(relationshipId(edge.source, edge.target, edge.kind)) },
   }));
 }

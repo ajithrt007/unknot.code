@@ -28,7 +28,9 @@ release/
 *.sqlite-wal
 *.sqlite-shm
 
-# Staged framework-dependent RoslynBridge bundles (regenerated per build)
+# Staged framework-dependent CSharpAnalyzer bundles (regenerated per build)
+/apps/desktop/resources/csharp-analyzer/
+# Ignore generated assets left by older local runs too.
 /apps/desktop/resources/roslyn-bridge/
 
 # .NET build and publish outputs, including nested example projects
@@ -37,3 +39,7 @@ release/
 
 # Locally downloaded inference runtime and models
 /.local/llm/
+
+# Playwright reports and temporary browser artifacts
+/apps/desktop/playwright-report/
+/apps/desktop/test-results/

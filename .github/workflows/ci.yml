@@ -13,7 +13,7 @@ jobs:
   desktop:
     name: ${{ matrix.platform }}-${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -48,14 +48,33 @@ jobs:
       - name: Stage analyzer workers
         shell: bash
         run: |
-          bash scripts/build-roslyn-bridge.sh "${{ matrix.rid }}"
-          bash scripts/collect-roslyn-bridge.sh "${{ matrix.rid }}"
+          bash scripts/build-csharp-analyzer.sh "${{ matrix.rid }}"
+          bash scripts/collect-csharp-analyzer.sh "${{ matrix.rid }}"
       - name: Build desktop
         shell: bash
         working-directory: apps/desktop
         run: |
           bun run build
           bun run build:electron
+      - name: Electron UI regression suite (headless)
+        shell: bash
+        working-directory: apps/desktop
+        run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            xvfb-run -a bun run test:e2e:run --headless
+          else
+            bun run test:e2e:run --headless
+          fi
+      - name: Upload Electron UI results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: electron-ui-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            apps/desktop/playwright-report/
+            apps/desktop/test-results/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Package unsigned test artifacts
         shell: bash
         working-directory: apps/desktop

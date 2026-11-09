@@ -218,7 +218,18 @@ export class LocalLlm {
   }
 
   private async post(route: string, body: unknown, signal: AbortSignal): Promise<unknown> {
-    const response = await fetch(this.endpoint + route, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.apiKey}` }, body: JSON.stringify(body), signal });
+    let response: Response;
+    try {
+      response = await fetch(this.endpoint + route, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.apiKey}` }, body: JSON.stringify(body), signal });
+    } catch (error) {
+      if (!signal.aborted && this.child) {
+        const child = this.child; this.child = null;
+        const failure = new ExplanationError("runtime", "Local model process exited. Select the code again to restart it.");
+        for (const task of this.queue.splice(0)) this.finish(task, { request_id: task.requestId, error: { code: failure.code, message: failure.message } });
+        await this.terminate(child);
+      }
+      throw error;
+    }
     if (!response.ok) throw new Error(`Local server HTTP ${response.status}`);
     return response.json();
   }

@@ -16,6 +16,8 @@ export interface MethodNode {
   name: string;
   /** Parameter types enclosed in parentheses, for example "(int, string)". */
   arguments: string;
+  /** Display signature with parameter types and names; older indexes use arguments. */
+  signature?: string;
   fully_qualified_name: string;
   display_name: string;
   containing_type: string;
@@ -27,7 +29,7 @@ export type RelationshipKind = "calls" | "implements" | "dispatches";
 
 /** Compact graph label from the separate fields supplied by storage. */
 export function methodLabel(method: MethodNode): string {
-  return `${method.name}${method.arguments}`;
+  return method.signature ?? `${method.name}${method.arguments}`;
 }
 
 export interface CallRelationship {

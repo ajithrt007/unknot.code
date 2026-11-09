@@ -6,8 +6,6 @@
     --fg: #cccccc;
     --fg-muted: #858585;
     --accent: #007fd4;
-    --accent-caller: #d7ba7d;
-    --accent-callee: #4ec9b0;
     --border: #3c3c3c;
     --scrollbar-thumb: rgba(255, 255, 255, .14);
     --scrollbar-thumb-hover: rgba(255, 255, 255, .28);
@@ -774,23 +772,22 @@ button {
 
 .graph-view .react-flow__pane,
 .execution-canvas .react-flow__pane {
-    cursor: default;
+    cursor: grab;
 }
 
 .method-node {
-    background: #252526;
-    border: 1px solid #555;
-    color: #d4d4d4;
+    background: var(--graph-node-background);
+    border: 1px solid var(--graph-node-border);
+    color: var(--graph-text);
     padding: 8px 12px;
     border-radius: 4px;
     font-size: 12px;
-    min-width: 160px;
     opacity: .82;
     transition: opacity 120ms ease, border-color 120ms ease, transform 120ms ease, box-shadow 120ms ease;
 }
 
 .method-node__type {
-    color: #a0a0a0;
+    color: var(--graph-muted);
     font-size: 10px;
     margin-bottom: 2px;
 }
@@ -802,35 +799,35 @@ button {
 .method-node__handle {
     width: 6px !important;
     height: 6px !important;
-    background: var(--fg-muted);
+    background: var(--graph-handle);
     border: none;
 }
 
 .method-node--selected {
     opacity: 1;
-    border-color: #3794ff;
-    box-shadow: 0 0 0 1px #3794ff;
-    transform: scale(1.05);
+    border-color: var(--graph-focus);
+    box-shadow: 0 0 0 1px var(--graph-focus);
+
 }
 
 .method-node--caller {
     opacity: 1;
-    border-color: var(--accent-caller);
+    border-color: var(--graph-caller);
 }
 
 .method-node--callee {
     opacity: 1;
-    border-color: var(--accent-callee);
+    border-color: var(--graph-callee);
 }
 
 .react-flow__edge .react-flow__edge-path {
-    stroke: #5a5a5a;
+    stroke: var(--graph-edge);
     stroke-width: 1.5;
     opacity: .65;
 }
 
 .react-flow__edge .react-flow__edge-text {
-    fill: var(--fg-muted);
+    fill: var(--graph-handle);
     font-size: 10px;
 }
 
@@ -1255,16 +1252,16 @@ button {
 
 .execution-empty button,
 .execution-node button {
-    background: #333;
-    color: #ddd;
-    border: 1px solid #666;
+    background: var(--flow-buttonBackground);
+    color: var(--flow-text);
+    border: 1px solid var(--flow-nodeBorder);
     border-radius: 3px;
     cursor: pointer;
 }
 
 .execution-empty button:hover,
 .execution-node button:hover {
-    background: #444;
+    background: var(--flow-buttonHover);
 }
 
 .execution-node button:disabled {
@@ -1277,44 +1274,44 @@ button {
     height: 100%;
     width: 100%;
     padding: 12px;
-    background: #252526;
-    border: 1px solid #666;
+    background: var(--graph-node-background);
+    border: 1px solid var(--flow-nodeBorder);
     border-radius: 5px;
-    color: #ddd;
+    color: var(--flow-text);
     cursor: pointer;
 }
 
 .execution-node--condition,
 .execution-node--switch_case {
-    background: #292b30;
+    background: var(--flow-conditionBackground);
 }
 
 .execution-node--true {
-    border-color: #4ec98b;
+    border-color: var(--flow-true);
 }
 
 .execution-node--false {
-    border-color: #e06c75;
+    border-color: var(--flow-false);
 }
 
 .execution-node--entry,
 .execution-node--exit {
     border-radius: 20px;
-    border-color: #56b6c2;
+    border-color: var(--flow-endpoint);
 }
 
 .execution-node--throw {
-    border-color: #df7777;
+    border-color: var(--flow-thrown);
 }
 
 .execution-node--selected {
-    border-color: #61afef;
-    outline: 2px solid #61afef;
+    border-color: var(--flow-selected);
+    outline: 2px solid var(--flow-selected);
     outline-offset: 2px;
 }
 
 .execution-node__kind {
-    color: #aaa;
+    color: var(--flow-mutedText);
     text-transform: uppercase;
     letter-spacing: .08em;
     font-size: 10px;
@@ -1356,8 +1353,8 @@ button {
     overflow: hidden;
     padding: 4px 7px;
     border-radius: 3px;
-    background: #1e1e1ef2;
-    color: #ddd;
+    background: var(--flow-labelBackground);
+    color: var(--flow-text);
     font: 11px/15px ui-monospace, monospace;
     overflow-wrap: anywhere;
     pointer-events: all;
@@ -1368,16 +1365,16 @@ button {
     box-sizing: border-box;
     width: 100%;
     height: 100%;
-    border: 2px solid #c678dd;
+    border: 2px solid var(--flow-exception);
     border-radius: 10px;
-    background: #c678dd06;
-    color: #d9a7e8;
+    background: color-mix(in srgb, var(--flow-exception) 2.5%, transparent);
+    color: var(--flow-groupText);
 }
 
 .execution-group--loop {
-    border-color: #e5c07b;
-    background: #e5c07b06;
-    color: #e5c07b;
+    border-color: var(--flow-loop);
+    background: color-mix(in srgb, var(--flow-loop) 2.5%, transparent);
+    color: var(--flow-loop);
 }
 
 .execution-group--catch {
@@ -1389,8 +1386,8 @@ button {
 }
 
 .execution-group--selected {
-    border-color: #61afef;
-    outline: 2px solid #61afef;
+    border-color: var(--flow-selected);
+    outline: 2px solid var(--flow-selected);
     outline-offset: 2px;
 }
 
@@ -1444,3 +1441,18 @@ button {
 .method-diff-meta { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; padding: 6px 12px; color: var(--fg-muted); background: var(--panel); font-size: 11px; }
 .method-diff-meta small { flex-basis: 100%; }
 .method-editor--diff .editor-heading .method-diff-badge { flex-shrink: 0; margin: 0; }
+
+.graph-view .react-flow__pane:active, .execution-canvas .react-flow__pane:active { cursor: grabbing; }
+.marquee { display: block; overflow: hidden; white-space: nowrap; min-width: 0; }
+.marquee__track { display: flex; width: max-content; }
+.marquee__copy { margin-left: 32px; }
+/* Removing the animation resets inactive labels to the beginning. */
+@media (prefers-reduced-motion: no-preference) {
+    .method-node:hover .marquee--overflow .marquee__track,
+    .react-flow__node:focus-within .marquee--overflow .marquee__track,
+    .method-node--selected .marquee--overflow .marquee__track { animation: graph-marquee var(--marquee-duration) linear infinite; }
+}
+@keyframes graph-marquee { to { transform: translateX(var(--marquee-distance)); } }
+.execution-block-breadcrumbs { position: absolute; z-index: 4; left: 16px; right: 16px; bottom: 10px; display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 6px; background: var(--graph-node-background); color: var(--flow-text); border: 1px solid var(--flow-nodeBorder); border-radius: 4px; }
+.execution-block-breadcrumbs button { flex-shrink: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: transparent; color: inherit; border: 0; cursor: pointer; }
+.execution-block-breadcrumbs button[aria-current] { color: var(--flow-selected); }

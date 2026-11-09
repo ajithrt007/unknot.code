@@ -1,5 +1,5 @@
 // Shared domain types for the Electron main process.
-// Mirrors the RoslynBridge wire format (`packages/roslyn-bridge`).
+// Mirrors the CSharpAnalyzer wire format (`packages/csharp-analyzer`).
 
 export interface SourceLocation {
   file_path: string;
@@ -14,6 +14,7 @@ export interface MethodNode {
   name: string;
   /** Parameter types enclosed in parentheses, for example "(int, string)". */
   arguments: string;
+  signature?: string;
   fully_qualified_name: string;
   display_name: string;
   containing_type: string;

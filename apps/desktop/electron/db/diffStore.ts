@@ -30,7 +30,7 @@ export class DiffStore {
       if (event.type === "node_batch") {
         const insert = this.sqlite.prepare("INSERT OR REPLACE INTO baseline_nodes VALUES (?,?,?,?,?,?)");
         for (const node of event.items) {
-          const data: MethodNode = { id: node.id, name: node.name, arguments: node.arguments, display_name: node.display_name,
+          const data: MethodNode = { id: node.id, name: node.name, arguments: node.arguments, signature: node.signature, display_name: node.display_name,
             fully_qualified_name: node.fully_qualified_name, containing_type: node.containing_type, file_path: node.file_path, location: node.location };
           insert.run(project, baseline, node.id, JSON.stringify(data), node.source_text, node.file_path);
         }
@@ -118,7 +118,7 @@ export class DiffStore {
       if (visible.has(id)) {
         const node = JSON.parse(row.data) as MethodNode;
         // Source, execution flow, and editor metadata stay in storage.
-        result.graph.methods[id] = { id, name: node.name, arguments: node.arguments, display_name: node.display_name,
+        result.graph.methods[id] = { id, name: node.name, arguments: node.arguments, signature: node.signature, display_name: node.display_name,
           fully_qualified_name: node.fully_qualified_name, containing_type: node.containing_type, file_path: node.file_path, location: node.location };
       }
     }

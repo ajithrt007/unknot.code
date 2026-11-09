@@ -19,6 +19,7 @@ export class GraphService {
   private database!: GraphDatabase;
   private scheduler!: IndexScheduler;
   private watchers = new Map<string, chokidar.FSWatcher>();
+  private watchedPaths = new WeakMap<chokidar.FSWatcher, Set<string>>();
   private progress = new Map<string, (progress: LoadProgress) => void>();
   private pendingFileWrites = new Map<string, Promise<void>>();
   private sourceSnapshots = new Map<string, { text: string; version: string; start: number; end: number }>();
@@ -45,8 +46,11 @@ export class GraphService {
       if (event.type === "index_started") {
         const watcher = this.watchers.get(event.project_id);
         if (watcher) {
-          watcher.add(event.watch_roots);
-          for (const root of event.watch_roots) watcher.add(this.ancestorConfigPaths(root));
+          const known = this.watchedPaths.get(watcher)!;
+          const additional = event.watch_roots.flatMap(root => [root, ...this.ancestorConfigPaths(root)])
+            .filter(file => { if (known.has(file)) return false; known.add(file); return true; });
+          // Re-adding missing config paths can emit false deletions and restart indexing.
+          if (additional.length) watcher.add(additional);
         }
       } else if (event.type === "progress" || event.type === "warning") {
         const root = await this.database.registry("byId", event.project_id);
@@ -215,7 +219,8 @@ export class GraphService {
   private async installWatcher(id: string, input: string): Promise<void> {
     const stat = await fs.stat(input);
     const root = stat.isDirectory() ? input : path.dirname(input);
-    const watcher = chokidar.watch([root, ...this.ancestorConfigPaths(root)], {
+    const paths = [root, ...this.ancestorConfigPaths(root)];
+    const watcher = chokidar.watch(paths, {
       ignoreInitial: true, ignored: /(^|[/\\])(\.git|bin|obj|node_modules)([/\\]|$)/,
       awaitWriteFinish: { stabilityThreshold: 200, pollInterval: 100 },
     });
@@ -228,6 +233,7 @@ export class GraphService {
     watcher.on("all", changed);
     watcher.on("error", error => this.onIndexStatus?.({ project_id: id, status: "error", error: String(error) }));
     this.watchers.set(id, watcher);
+    this.watchedPaths.set(watcher, new Set(paths));
     // Chokidar's initial scan must finish before the indexing snapshot starts.
     await new Promise<void>((resolve, reject) => { watcher.once("ready", resolve); watcher.once("error", reject); });
   }

@@ -1,16 +1,15 @@
 import { ipcMain, BrowserWindow, dialog, shell, app } from "electron";
 import { GraphService } from "./graphService";
-import { LocalLlm } from "./localLlm";
+import type { LlmService, AISetupService } from "./application";
 import { AppSettingsStore } from "./appSettings";
 import { UpdateService } from "./updateService";
-import { AISetup } from "./aiSetup";
 import { ExplanationRequest, SelectionExplanationRequest, LoadProgress, AppSettings } from "./types";
 
 function emitProgress(window: BrowserWindow | null, p: LoadProgress): void {
   window?.webContents.send("project-load-progress", p);
 }
 
-export function registerIpc(mainWindow: BrowserWindow, service: GraphService, llm: LocalLlm, settings: AppSettingsStore, updates: UpdateService, aiSetup: AISetup): void {
+export function registerIpc(mainWindow: BrowserWindow, service: GraphService, llm: LlmService, settings: AppSettingsStore, updates: UpdateService, aiSetup: AISetupService): void {
   let settingsWork: Promise<unknown> = Promise.resolve();
   const changeAI = (enabled: boolean, clear = false): Promise<AppSettings> => {
     const operation = settingsWork.catch(() => undefined).then(async () => {
