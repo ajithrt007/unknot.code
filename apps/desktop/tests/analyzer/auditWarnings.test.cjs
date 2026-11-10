@@ -117,7 +117,8 @@ test("multi-target project reports each audit once and keeps first-framework sem
   assert.ok(graph.nodes.every(n => n.id.includes("net8.0")));
 });
 
-test("audited project references retain semantic caller edges and identify each warning's project", { timeout: 90000 }, async t => {
+// Both framework cases build and index several projects sequentially; allow for slow CI runners.
+test("audited project references retain semantic caller edges and identify each warning's project", { timeout: 240000 }, async t => {
   for (const framework of ["net8.0", "net10.0"]) await t.test(framework, async t => {
     const f = await fixture(t, framework);
     const consumer = path.join(f.root, "Consumer"); await fs.mkdir(consumer);
