@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,6 +12,8 @@ public static class Program
 {
     public static async Task<int> Main()
     {
+        Console.InputEncoding = new UTF8Encoding(false);
+        Console.OutputEncoding = new UTF8Encoding(false);
         var output = new ProtocolWriter();
         if (!await EnsureSdkPresentAsync(output)) return 1;
 

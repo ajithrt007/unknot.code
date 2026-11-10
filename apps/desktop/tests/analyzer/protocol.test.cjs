@@ -3,7 +3,28 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { createInterface } = require("node:readline");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const { worker, indexed } = require("../helpers/roslynWorker.cjs");
 const repo = path.resolve(__dirname, "../../../..");
+
+test("UTF-8 protocol preserves Unicode project paths and identifiers", { timeout: 180000 }, async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "unknot-unicode-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const directory = path.join(root, "café 日本");
+  await fs.mkdir(directory);
+  const project = path.join(directory, "Fixture.csproj");
+  await fs.writeFile(project, '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup></Project>');
+  await fs.writeFile(path.join(directory, "NuGet.Config"), '<configuration><packageSources><clear /></packageSources></configuration>');
+  await fs.writeFile(path.join(directory, "Code.cs"), "public class Café { public void Méthode() {} }");
+  for (const framework of ["net8.0", "net10.0"]) await t.test(framework, async t => {
+    const client = await worker(t, framework);
+    const graph = indexed(await client.index(project));
+    assert.equal(graph.nodes.length, 1);
+    assert.equal(graph.nodes[0].name, "Méthode");
+    assert.ok(graph.nodes[0].file_path.includes("café 日本"));
+  });
+});
 
 test("request enum accepts string commands, rejects invalid types, and keeps the worker usable", { timeout: 90000 }, async t => {
   for (const framework of ["net8.0", "net10.0"]) {
