@@ -6,7 +6,7 @@
 #   ./scripts/run-local.sh [options]
 #
 # Options:
-#   --rid <rid>         .NET RID to build the RoslynBridge bundle for.
+#   --rid <rid>         .NET RID to build the CSharpAnalyzer bundle for.
 #                       Auto-detected from uname when omitted.
 #   --rebuild-bridge    Accepted for compatibility; workers are always published.
 #   --skip-install      Skip `bun install` even if node_modules is missing.
@@ -20,7 +20,7 @@
 #
 # Steps:
 #   1. Detect the .NET RID for this machine (override with --rid).
-#   2. Build and publish framework-dependent RoslynBridge workers on every run
+#   2. Build and publish framework-dependent CSharpAnalyzer workers on every run
 #      (needs .NET 10 SDK) and stage them into
 #      `apps/desktop/resources/` so dev + packaged app embed it.
 #   3. `bun install` in apps/desktop (skipped when node_modules exists).
@@ -158,21 +158,21 @@ pids_matching() {
 log INFO "UnKnot Code local run (rid=$RID, check-only=$CHECK_ONLY, package=$BUILD_MODE, skip-install=$SKIP_INSTALL)"
 
 # 1. Framework-dependent workers. Runtime analysis also needs a .NET SDK.
-bridge_name="RoslynBridge"
-if [[ "$RID" == win-* ]]; then bridge_name="RoslynBridge.exe"; fi
-bundle_exe="$repo_root/packages/roslyn-bridge/bin/Release/net10.0/$RID/publish/$bridge_name"
-bundle_exe8="$repo_root/packages/roslyn-bridge/bin/Release/net8.0/$RID/publish/$bridge_name"
-run_step "Build and publish RoslynBridge net8.0 + net10.0 ($RID)" \
-  "$repo_root/scripts/build-roslyn-bridge.sh" "$RID"
+bridge_name="CSharpAnalyzer"
+if [[ "$RID" == win-* ]]; then bridge_name="CSharpAnalyzer.exe"; fi
+bundle_exe="$repo_root/packages/csharp-analyzer/bin/Release/net10.0/$RID/publish/$bridge_name"
+bundle_exe8="$repo_root/packages/csharp-analyzer/bin/Release/net8.0/$RID/publish/$bridge_name"
+run_step "Build and publish CSharpAnalyzer net8.0 + net10.0 ($RID)" \
+  "$repo_root/scripts/build-csharp-analyzer.sh" "$RID"
 if [[ ! -x "$bundle_exe" || ! -x "$bundle_exe8" ]]; then
-  log ERROR "RoslynBridge workers missing after publish: $bundle_exe or $bundle_exe8" >&2
+  log ERROR "CSharpAnalyzer workers missing after publish: $bundle_exe or $bundle_exe8" >&2
   exit 1
 fi
 
 # 1b. Stage the bundle into the Electron app so dev + packaged builds embed
 #     it via `extraResources` (the installed app then needs no manual setup).
-run_step "Stage RoslynBridge into Electron resources" \
-  "$repo_root/scripts/collect-roslyn-bridge.sh" "$RID"
+run_step "Stage CSharpAnalyzer into Electron resources" \
+  "$repo_root/scripts/collect-csharp-analyzer.sh" "$RID"
 
 # 2. Frontend dependencies (Bun).
 if [[ "$SKIP_INSTALL" -eq 1 ]]; then

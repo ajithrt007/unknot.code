@@ -208,6 +208,7 @@ export class AISetup {
         if (!signal.aborted) this.update({ received_bytes: received });
       }, checkSpace);
       signal.throwIfAborted(); this.update({ status: "verifying" });
+      signal.throwIfAborted();
       if (await fileHash(partial, signal) !== asset.sha256) {
         await fs.rm(partial, { force: true });
         throw new Error(`The downloaded ${component} failed its checksum check. Retry to download it again.`);
@@ -221,6 +222,7 @@ export class AISetup {
       inventory.runtimeArchive = true;
       await fs.rm(path.join(this.root, "runtime-staging"), { recursive: true, force: true });
       await checkSpace(); this.update({ status: "extracting", component: "runtime", received_bytes: 0, total_bytes: null });
+      signal.throwIfAborted();
       const staging = path.join(this.root, "runtime-staging"); await fs.mkdir(staging);
       try {
         const executable = await extractRuntime(runtime, archive, staging, signal);

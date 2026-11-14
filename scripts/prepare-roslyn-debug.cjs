@@ -8,7 +8,7 @@ if (!platforms[process.platform] || !["arm64", "x64"].includes(process.arch)) {
 }
 const rid = `${platforms[process.platform]}-${process.arch}`;
 const repo = path.resolve(__dirname, "..");
-for (const script of ["build-roslyn-bridge.sh", "collect-roslyn-bridge.sh"]) {
+for (const script of ["build-csharp-analyzer.sh", "collect-csharp-analyzer.sh"]) {
   const result = spawnSync("bash", [path.join(__dirname, script), rid], {
     cwd: repo,
     stdio: "inherit",

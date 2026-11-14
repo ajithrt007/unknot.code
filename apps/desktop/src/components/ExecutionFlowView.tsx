@@ -3,7 +3,7 @@ import ReactFlow, { Background, BaseEdge, Controls, EdgeLabelRenderer, Handle, P
 import { backend } from "../api/client";
 import type { MethodFlow, MethodSource, SourceLocation } from "../domain/method";
 import { toExecutionFlow, type FlowNodeData } from "../graph/adapter";
-import type { Point } from "../graph/layout";
+import { renderEdgeRoute, executionStartViewport, type Point } from "../graph/positioning";
 import { flowMatchesSource } from "../workspace/executionFlow";
 import { useControlPan } from "../graph/useControlPan";
 
@@ -28,43 +28,42 @@ function ExecutionGroup({ data, selected }: NodeProps<FlowNodeData>) {
 }
 
 function ExecutionEdge({ id, data, sourceX, sourceY, targetX, targetY, markerEnd, style, label }: EdgeProps<{ points?: Point[]; color?: string }>) {
-  const points = data?.points?.map(point => ({ ...point })) ?? [];
-  if (points.length < 2) return null;
-  points[0] = { x: sourceX, y: sourceY };
-  points[points.length - 1] = { x: targetX, y: targetY };
-  points[1].y = sourceY;
-  points[points.length - 2].y = targetY;
-  const path = points.map((p, i) => `${i ? "L" : "M"} ${p.x} ${p.y}`).join(" ");
-  const anchor = points.length > 4
-    ? { x: (points[2].x + points[3].x) / 2, y: points[2].y }
-    : { x: points[1].x, y: (sourceY + targetY) / 2 };
+  const route = renderEdgeRoute(data?.points, { x: sourceX, y: sourceY }, { x: targetX, y: targetY }, true);
+  if (!route) return null;
   return <>
-    <BaseEdge id={id} path={path} style={style} markerEnd={markerEnd} />
+    <BaseEdge id={id} path={route.path} style={style} markerEnd={markerEnd} />
     {label && <EdgeLabelRenderer><div className="execution-edge-label nopan" title={String(label)}
-      style={{ color: data?.color, transform: `translate(-50%, -50%) translate(${anchor.x}px, ${anchor.y}px)` }}>{label}</div></EdgeLabelRenderer>}
+      style={{ color: data?.color, transform: `translate(-50%, -50%) translate(${route.label.x}px, ${route.label.y}px)` }}>{label}</div></EdgeLabelRenderer>}
   </>;
 }
 
 const nodeTypes = { execution: ExecutionNode, executionGroup: ExecutionGroup };
 const edgeTypes = { execution: ExecutionEdge };
 
-export function ExecutionFlowView({ projectId, methodId, revision, source, pending, onReveal, onNavigate }: {
+export function ExecutionFlowView({ projectId, methodId, revision, source, pending, onReveal, onNavigate, editorOpen = false, onEditorOpenChange, rightInset = 0 }: {
   projectId: string;
   methodId: string | null;
   revision: string;
   source: MethodSource | null;
   pending: boolean;
-  onReveal: (location: SourceLocation) => void;
+  onReveal: (location: SourceLocation, openPanel?: boolean) => void;
   onNavigate: (id: string) => void;
+  editorOpen?: boolean;
+  onEditorOpenChange?: (open: boolean) => void;
+  rightInset?: number;
 }) {
   const [response, setResponse] = useState<{ key: string; result?: MethodFlow; error?: string } | null>(null);
   const [retry, setRetry] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [blockTrail, setBlockTrail] = useState<{ key: string; ids: string[] }>({ key: "", ids: [] });
+  const panelBeforeClick = useRef(editorOpen);
+  const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const container = useRef<HTMLDivElement>(null);
   const [instance, setInstance] = useState<ReactFlowInstance | null>(null);
   const controlPan = useControlPan(instance);
   const key = JSON.stringify([projectId, methodId, revision, retry]);
+  useEffect(() => () => { if (clickTimer.current) clearTimeout(clickTimer.current); }, [key, pending]);
   useEffect(() => {
     setSelectedId(null);
     if (!methodId || pending) return;
@@ -81,11 +80,38 @@ export function ExecutionFlowView({ projectId, methodId, revision, source, pendi
   const canNavigate = !pending && !!result && flowMatchesSource(result, source);
   const graph = useMemo(() => result?.flow?.status === "available"
     ? toExecutionFlow(result.flow, canNavigate, onNavigate) : null, [result, canNavigate, onNavigate]);
+  useEffect(() => {
+    if (!instance || !selectedId) return;
+    const node = instance.getNode(selectedId);
+    const position = node?.positionAbsolute ?? node?.position;
+    if (position) void instance.setCenter(position.x + (node?.width ?? 260) / 2 + rightInset / (2 * instance.getZoom()),
+      position.y + (node?.height ?? 80) / 2, { zoom: instance.getZoom(), duration: 200 });
+  }, [instance, selectedId, rightInset]);
   const refresh = async () => {
     setRefreshing(true);
     try { await backend.refreshProject(projectId); setRetry(value => value + 1); }
     catch (error) { setResponse({ key, error: String(error instanceof Error ? error.message : error) }); }
     finally { setRefreshing(false); }
+  };
+
+  const trail = blockTrail.key === key ? blockTrail.ids : [];
+  const selectBlock = (id: string, breadcrumbIndex?: number, openPanel = true) => {
+    const node = graph?.nodes.find(node => node.id === id);
+    if (!node) return;
+    setSelectedId(id);
+    setBlockTrail(current => {
+      const ids = current.key === key ? current.ids : [];
+      // A breadcrumb returns to that visit; revisiting a block can record a loop.
+      return { key, ids: breadcrumbIndex !== undefined ? ids.slice(0, breadcrumbIndex + 1)
+        : ids[ids.length - 1] === id ? ids : [...ids, id] };
+    });
+    if (canNavigate && node.data.node.location) onReveal(node.data.node.location, openPanel);
+    if (breadcrumbIndex !== undefined && instance) {
+      const measured = instance.getNode(id);
+      const position = measured?.positionAbsolute ?? measured?.position;
+      if (position) void instance.setCenter(position.x + (measured?.width ?? 260) / 2 + rightInset / (2 * instance.getZoom()),
+        position.y + (measured?.height ?? 80) / 2, { zoom: instance.getZoom(), duration: 200 });
+    }
   };
 
   if (!methodId) return <div className="execution-empty">Select a method to see its execution flow.</div>;
@@ -98,7 +124,7 @@ export function ExecutionFlowView({ projectId, methodId, revision, source, pendi
   if (!graph) return <div className="execution-empty">{result.flow.message ?? "Execution flow is unavailable for this method."}</div>;
   return <div className="execution-view" ref={container}>
     <div className="execution-notice" role="status">{canNavigate
-      ? "Static control flow · Click a block to reveal its code"
+      ? "Static control flow · Click a block to select it · Double-click to toggle code"
       : "Waiting for source and analysis to match · Code navigation is paused"}
       {result.flow.message && <div>{result.flow.message}</div>}
     </div>
@@ -108,18 +134,32 @@ export function ExecutionFlowView({ projectId, methodId, revision, source, pendi
         onInit={instance => {
           setInstance(instance);
           const entry = graph.nodes.find(node => node.data.node.kind === "entry") ?? graph.nodes[0];
-          if (entry) void instance.setViewport({ x: 24 - entry.position.x * 0.85,
-            y: (container.current?.clientHeight ?? 600) / 2 - (entry.position.y + Number(entry.style?.height ?? 69) / 2) * 0.85, zoom: 0.85 });
+          if (entry) void instance.setViewport(executionStartViewport(entry.position,
+            Number(entry.style?.height ?? 69), container.current?.clientHeight ?? 600));
         }}
         minZoom={0.05} maxZoom={2} nodesConnectable={false} nodesDraggable={false} elevateNodesOnSelect={false}
-        panOnDrag={false} panActivationKeyCode={null}
-        onNodeClick={(_event, node) => {
-          setSelectedId(node.id);
-          if (canNavigate && node.data.node.location) onReveal(node.data.node.location);
+        panOnDrag panActivationKeyCode={null} zoomOnDoubleClick={false}
+        onNodeClick={(event, node) => {
+          if (event.detail < 2) panelBeforeClick.current = editorOpen;
+          if (clickTimer.current) clearTimeout(clickTimer.current);
+          // Wait for a possible double click before revealing source and moving the camera.
+          clickTimer.current = setTimeout(() => selectBlock(node.id, undefined, false), 250);
+        }} onNodeDoubleClick={(_event, node) => {
+          if (clickTimer.current) clearTimeout(clickTimer.current);
+          selectBlock(node.id, undefined, false);
+          onEditorOpenChange?.(!panelBeforeClick.current);
         }} onPaneClick={() => setSelectedId(null)}>
-        <Background color="#333" gap={20} />
+        <Background color="var(--graph-grid)" gap={20} />
         <Controls showInteractive={false} />
       </ReactFlow>
     </div>
+    <nav className="execution-block-breadcrumbs" aria-label="Execution block traversal" style={{ right: rightInset + 16 }}>
+      {trail.length ? trail.map((id, index) => {
+        const node = graph.nodes.find(node => node.id === id)?.data.node;
+        return <button key={`${index}:${id}`} title={node?.label} type="button"
+          aria-current={index === trail.length - 1 ? "location" : undefined}
+          onClick={() => selectBlock(id, index)}>{node?.kind}: {node?.label}</button>;
+      }) : <span>Select a block to start its trail</span>}
+    </nav>
   </div>;
 }

@@ -2,6 +2,7 @@ import { Worker } from "node:worker_threads";
 import * as path from "node:path";
 import type { ProjectStore } from "../store";
 import type { GraphStore } from "./graphStore";
+import type { DiffStore } from "./diffStore";
 
 type Methods<T> = { [K in keyof T]: T[K] extends (...args: never[]) => unknown ? K : never }[keyof T];
 export class GraphDatabase {
@@ -44,6 +45,9 @@ export class GraphDatabase {
   }
   graph<K extends Methods<GraphStore>>(method: K, ...args: Parameters<Extract<GraphStore[K], (...args: never[]) => unknown>>): Promise<ReturnType<Extract<GraphStore[K], (...args: never[]) => unknown>>> {
     return this.call("graph", method, args);
+  }
+  diff<K extends Methods<DiffStore>>(method: K, ...args: Parameters<Extract<DiffStore[K], (...args: never[]) => unknown>>): Promise<ReturnType<Extract<DiffStore[K], (...args: never[]) => unknown>>> {
+    return this.call("diff", method, args);
   }
   async close(): Promise<void> {
     await this.registry("close");

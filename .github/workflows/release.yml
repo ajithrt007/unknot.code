@@ -56,8 +56,8 @@ jobs:
       - name: Stage analyzer workers
         shell: bash
         run: |
-          bash scripts/build-roslyn-bridge.sh "${{ matrix.rid }}"
-          bash scripts/collect-roslyn-bridge.sh "${{ matrix.rid }}"
+          bash scripts/build-csharp-analyzer.sh "${{ matrix.rid }}"
+          bash scripts/collect-csharp-analyzer.sh "${{ matrix.rid }}"
       - name: Build renderer and main process
         shell: bash
         working-directory: apps/desktop

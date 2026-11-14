@@ -9,6 +9,7 @@ import { ToolbarIcon } from "./ToolbarIcon";
 import { backend } from "../api/client";
 
 export function MethodEditor({
+  baselineLabel,
   method,
   aiEnabled,
   source,
@@ -23,6 +24,7 @@ export function MethodEditor({
   onNavigate,
   reveal,
 }: {
+  baselineLabel?: string;
   method: MethodNode | null;
   aiEnabled: boolean;
   source: MethodSource | null;
@@ -37,6 +39,8 @@ export function MethodEditor({
   onNavigate: (id: string) => void;
   reveal?: { location: SourceLocation; nonce: number } | null;
 }) {
+  const historical = !!baselineLabel || !!method?.id.startsWith("baseline:");
+  const historicalRef = useRef(historical); historicalRef.current = historical;
   const saveTimer = useRef<number>();
   const provider = useRef<{ dispose(): void }>();
   const content = useRef<HTMLDivElement>(null);
@@ -63,24 +67,24 @@ export function MethodEditor({
   const [editorReady, setEditorReady] = useState(false);
   useEffect(() => {
     const editor = editorInstance.current;
-    if (!editorReady || !editor || !source || !reveal || !visible || draft !== null) return;
+    if (historical || !editorReady || !editor || !source || !reveal || !visible || draft !== null) return;
     const range = snippetRange(reveal.location, source);
     if (!range) return;
     editor.setSelection(range);
     editor.revealRangeInCenter(range);
     editor.focus();
-  }, [reveal, source, editorReady, visible, draft]);
+  }, [reveal, source, editorReady, visible, draft, historical]);
   const [explanationEditor, setExplanationEditor] = useState<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const [monacoApi, setMonacoApi] = useState<typeof Monaco | null>(null);
   useEffect(() => {
-    if (!explanationEditor || !monacoApi || !source || draft !== null || !explanationReady) return;
+    if (historical || !explanationEditor || !monacoApi || !source || draft !== null || !explanationReady) return;
     return attachSemantics(explanationEditor, monacoApi, source, id => navigateRef.current(id));
-  }, [explanationEditor, monacoApi, source, method?.id, projectId, revision, draft, explanationReady]);
-  const explanation = useExplanations(method && source && explanationReady && draft === null ? {
+  }, [explanationEditor, monacoApi, source, method?.id, projectId, revision, draft, explanationReady, historical]);
+  const explanation = useExplanations(!historical && method && source && explanationReady && draft === null ? {
     project_id: projectId, id: method.id, revision, source_version: source.version,
   } : null, explanationEditor, monacoApi, source?.start_line ?? 1, visible, aiEnabled);
   useEffect(() => {
-    if (draft === null || !method || !source) return;
+    if (historical || draft === null || !method || !source) return;
     const save = saveRef.current;
     saveTimer.current = window.setTimeout(async () => {
       savesInFlight.current++;
@@ -95,12 +99,13 @@ export function MethodEditor({
       }
     }, 500);
     return () => window.clearTimeout(saveTimer.current);
-  }, [draft, method?.id, projectId, source?.version]);
+  }, [draft, method?.id, projectId, source?.version, historical]);
   const change = (code: string | undefined) => {
-    if (code !== undefined && method) onDraft(code);
+    if (!historicalRef.current && code !== undefined && method) onDraft(code);
   };
   return (
-    <aside className={`method-editor${explanation ? " method-editor--explanation" : ""}`}>
+    <aside className={`method-editor${explanation ? " method-editor--explanation" : ""}${baselineLabel ? " method-editor--historical" : ""}`}>
+      {baselineLabel && <div className="baseline-label">{baselineLabel}</div>}
       <div className="editor-heading">
         <span>
           {method ? method.fully_qualified_name : "No method selected"}
@@ -117,7 +122,7 @@ export function MethodEditor({
           </button>
           <button type="button" title="Reload source" aria-label="Reload source" onClick={() => {
             if (onReload()) window.clearTimeout(saveTimer.current);
-          }} disabled={saving}>
+          }} disabled={saving || historical}>
             <ToolbarIcon name="reload" />
           </button>
         </div>}
@@ -155,7 +160,7 @@ export function MethodEditor({
               provider.current?.dispose();
               provider.current = monaco.languages.registerCompletionItemProvider("csharp", {
                 async provideCompletionItems(model, position, _context, token) {
-                  if (model !== editor.getModel()) return { suggestions: [] };
+                  if (historicalRef.current || model !== editor.getModel()) return { suggestions: [] };
                   const word = model.getWordUntilPosition(position);
                   const range = {
                     startLineNumber: position.lineNumber,
@@ -165,7 +170,7 @@ export function MethodEditor({
                   };
                   const project = projectRef.current;
                   const methods = await backend.completeMethodName(project, word.word).catch(() => []);
-                  if (token.isCancellationRequested || project !== projectRef.current) return { suggestions: [] };
+                  if (historicalRef.current || token.isCancellationRequested || project !== projectRef.current) return { suggestions: [] };
                   return {
                     suggestions: methods.map((candidate) => ({
                       label: candidate.display_name,

@@ -8,6 +8,11 @@
   "scripts": {
     "dev": "vite",
     "test": "bun run build:electron && node ../../scripts/test-desktop.cjs",
+    "test:e2e": "node ../../scripts/test-e2e.cjs prepare",
+    "test:e2e:run": "node ../../scripts/test-e2e.cjs run",
+    "test:e2e:debug": "node ../../scripts/test-e2e.cjs debug",
+    "test:e2e:ai": "node ../../scripts/test-e2e.cjs ai",
+    "test:e2e:report": "playwright show-report",
     "build": "tsc -b && vite build",
     "build:electron": "tsc -p tsconfig.electron.json && node ../../scripts/finish-electron-build.cjs",
     "db:generate": "drizzle-kit generate",
@@ -32,11 +37,12 @@
     "tar": "^7.5.0"
   },
   "devDependencies": {
+    "@electron/rebuild": "^3.7.2",
+    "@playwright/test": "1.65.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
-    "@electron/rebuild": "^3.7.2",
     "drizzle-kit": "^0.31.11",
     "electron": "^33.0.0",
     "electron-builder": "^25.1.8",

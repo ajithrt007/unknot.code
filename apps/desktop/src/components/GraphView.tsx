@@ -12,6 +12,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactFlow, {
   Background,
   Controls,
+  ControlButton,
+  getNodesBounds,
+  getViewportForBounds,
   type Edge,
   type Node,
   type NodeMouseHandler,
@@ -20,38 +23,42 @@ import ReactFlow, {
 
 import {
   applySelection,
+  applyDiff,
   toReactFlowEdges,
   toReactFlowNodes,
-  topLeftMostNodeId,
-  estimateNodeSize,
-  type NodeSize,
   type RFCallEdge,
   type RFMethodNode,
 } from "../graph/adapter";
-import type { MethodGraph } from "../domain/method";
+import type { MethodGraph, DiffGraph } from "../domain/method";
 import { MethodNode } from "./MethodNode";
 import { LayeredEdge } from "./LayeredEdge";
-import { computeLayeredLayout, type GraphLayout } from "../graph/layout";
+import { estimateNodeSize, positionMethodGraph, topLeftMostNodeId, nodeCenter, type NodeSize, type MethodLayoutState } from "../graph/positioning";
 import { useControlPan } from "../graph/useControlPan";
 
 const nodeTypes = { method: MethodNode };
 const edgeTypes = { layered: LayeredEdge };
 
 interface GraphViewProps {
+  diff?: DiffGraph;
   projectId: string;
   graph: MethodGraph;
   selectedId: string | null;
   onSelect: (id: string | null) => void;
   /** Center the viewport on this node. `nonce` re-triggers repeat focuses. */
   focusRequest: { id: string; nonce: number } | null;
+  onToggleEditor?: () => void;
+  rightInset?: number;
 }
 
 export function GraphView({
+  diff,
   projectId,
   graph,
   selectedId,
   onSelect,
   focusRequest,
+  onToggleEditor,
+  rightInset = 0,
 }: GraphViewProps) {
   // The backend returns roots or the complete requested focus slice.
   const visibleGraph = graph;
@@ -65,31 +72,11 @@ export function GraphView({
   const measuredRef = useRef(measuredSizes);
   measuredRef.current = measuredSizes;
 
-  const layoutCache = useRef<{ projectId: string; key: string; selectedId: string | null; layout: GraphLayout } | null>(null);
+  const layoutCache = useRef<MethodLayoutState | null>(null);
   const layout = useMemo(() => {
-    const sizeOf = (id: string) => measuredSizes.get(id) ?? estimateNodeSize(visibleGraph.methods[id]);
-    const key = JSON.stringify([
-      Object.keys(visibleGraph.methods).sort().map(id => [id, sizeOf(id)]),
-      visibleGraph.edges.map(e => [e.source, e.target, e.kind]).sort(),
-    ]);
-    const cached = layoutCache.current;
-    // Metadata refreshes with the same structure keep their exact positions.
-    if (cached?.projectId === projectId && cached.key === key) {
-      cached.selectedId = selectedId;
-      return cached.layout;
-    }
-    const previous = cached?.projectId === projectId ? cached.layout.positions : undefined;
-    const next = computeLayeredLayout(visibleGraph, sizeOf, previous);
-    // Keep the selected card under the same screen point during background updates.
-    const before = selectedId && cached?.selectedId === selectedId ? previous?.get(selectedId) : undefined;
-    const after = selectedId ? next.positions.get(selectedId) : undefined;
-    if (before && after) {
-      const dx = before.x - after.x; const dy = before.y - after.y;
-      for (const point of next.positions.values()) { point.x += dx; point.y += dy; }
-      for (const route of next.routes.values()) for (const point of route) { point.x += dx; point.y += dy; }
-    }
-    layoutCache.current = { projectId, key, selectedId, layout: next };
-    return next;
+    const next = positionMethodGraph(projectId, visibleGraph, measuredSizes, selectedId, layoutCache.current);
+    layoutCache.current = next;
+    return next.layout;
   }, [visibleGraph, measuredSizes, projectId, selectedId]);
   const baseNodes = useMemo<RFMethodNode[]>(
     () => toReactFlowNodes(visibleGraph, measuredSizes, layout),
@@ -101,8 +88,8 @@ export function GraphView({
   );
 
   const { nodes, edges } = useMemo(
-    () => applySelection(baseNodes, baseEdges, selectedId, visibleGraph),
-    [baseNodes, baseEdges, selectedId, visibleGraph],
+    () => { const selected = applySelection(baseNodes, baseEdges, selectedId, visibleGraph); return diff ? applyDiff(selected.nodes, selected.edges, diff) : selected; },
+    [baseNodes, baseEdges, selectedId, visibleGraph, diff],
   );
 
   const handleNodeClick: NodeMouseHandler = useCallback(
@@ -112,7 +99,20 @@ export function GraphView({
   const handlePaneClick = useCallback(() => onSelect(null), [onSelect]);
 
   const [instance, setInstance] = useState<ReactFlowInstance | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const controlPan = useControlPan(instance);
+  const fitGraph = useCallback(() => {
+    const container = containerRef.current;
+    if (!instance || !container || baseNodes.length === 0) return;
+    const width = Math.max(1, container.clientWidth - rightInset);
+    const nodesWithSizes = baseNodes.map(node => {
+      const measured = instance.getNode(node.id);
+      const fallback = measuredRef.current.get(node.id) ?? estimateNodeSize(visibleGraph.methods[node.id]);
+      return { ...node, width: measured?.width || fallback.width, height: measured?.height || fallback.height };
+    });
+    const viewport = getViewportForBounds(getNodesBounds(nodesWithSizes), width, container.clientHeight, 0.1, 2, 0.1);
+    void instance.setViewport(viewport);
+  }, [instance, baseNodes, rightInset, visibleGraph]);
   // Projects whose initial viewport was already placed. First load centers
   // the top-left-most node; later arrivals center the selection instead.
   const placedRef = useRef<Set<string>>(new Set());
@@ -135,18 +135,17 @@ export function GraphView({
       if (!instance || !nodeIdsRef.current.has(id)) return false;
       const internal = instance.getNode(id);
       if (!internal) return false;
-      const width = internal.width ?? 180;
-      const height = internal.height ?? 60;
       const base =
         internal.positionAbsolute ?? internal.position ?? { x: 0, y: 0 };
-      void instance.setCenter(base.x + width / 2, base.y + height / 2, {
+      const centre = nodeCenter(base, internal);
+      void instance.setCenter(centre.x + rightInset / (2 * instance.getZoom()), centre.y, {
         zoom: instance.getZoom(),
         duration: 300,
       });
       lastCenteredRef.current = id;
       return true;
     },
-    [instance],
+    [instance, rightInset],
   );
 
   // Harvest measured card dimensions after paint and feed them back into
@@ -225,7 +224,7 @@ export function GraphView({
   }, [focusRequest, focusNode]);
 
   return (
-    <div className="graph-view" {...controlPan}>
+    <div className="graph-view" ref={containerRef} {...controlPan}>
       <ReactFlow
         nodes={nodes as Node[]}
         edges={edges as Edge[]}
@@ -233,15 +232,20 @@ export function GraphView({
         edgeTypes={edgeTypes}
         onInit={setInstance}
         onNodeClick={handleNodeClick}
+        onNodeDoubleClick={() => onToggleEditor?.()}
+        zoomOnDoubleClick={false}
+        nodesDraggable={false}
+        panOnDrag
         onPaneClick={handlePaneClick}
         minZoom={0.1}
-        panOnDrag={false}
-        panActivationKeyCode={null}
-        nodesDraggable={false}
         proOptions={{ hideAttribution: true }}
       >
-        <Background />
-        <Controls showInteractive={false} />
+        <Background color="var(--graph-grid)" />
+        <Controls showFitView={false}>
+          <ControlButton className="react-flow__controls-fitview" title="fit view" aria-label="fit view" onClick={fitGraph}>
+            <svg viewBox="0 0 24 24"><path fill="currentColor" d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z" /></svg>
+          </ControlButton>
+        </Controls>
       </ReactFlow>
     </div>
   );

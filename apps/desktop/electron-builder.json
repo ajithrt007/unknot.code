@@ -11,8 +11,8 @@
   ],
   "extraResources": [
     {
-      "from": "resources/roslyn-bridge",
-      "to": "roslyn-bridge",
+      "from": "resources/csharp-analyzer",
+      "to": "csharp-analyzer",
       "filter": [
         "**/*"
       ]

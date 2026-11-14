@@ -34,4 +34,4 @@ runs:
       run: node scripts/check-native-binding.cjs
     - name: Build analyzer workers
       shell: bash
-      run: dotnet build packages/roslyn-bridge/RoslynBridge.csproj --disable-build-servers
+      run: dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj --disable-build-servers

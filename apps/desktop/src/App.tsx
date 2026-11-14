@@ -43,6 +43,8 @@ export default function App() {
           onTogglePanel={panels.togglePanel}
           onResizePanel={panels.resizePanel}
           onViewChange={view => workspace.setView(active.id, view)}
+          onTargetChange={ref => workspace.setTarget(active.id, ref)}
+          onCheckout={ref => workspace.checkoutBranch(active.id, ref)}
           onSelect={(id, intent) => workspace.select(active.id, id, intent)}
           onSave={(methodId, code) =>
             workspace.saveSource(active.id, methodId, code)

@@ -5,16 +5,20 @@
 // helpers exported here so the boundary stays clean.
 
 import type { CSSProperties } from "react";
-import { graphOps, methodLabel } from "../domain/method";
-import { executionHierarchy, groupExecutionFlow } from "../domain/executionFlow";
+import { GRAPH_COLORS, classColor } from "./colors";
+import { graphOps } from "../domain/method";
 import type { Edge, Node, MarkerType } from "reactflow";
-import type { MethodGraph, MethodNode, ExecutionFlow, FlowNode, FlowRegion } from "../domain/method";
-import { computeLayeredLayout, computeCompoundFlowLayout, relationshipId, type GraphLayout, type NodeSize } from "./layout";
-export type { NodeSize } from "./layout";
+import { executionHierarchy, groupExecutionFlow } from "../domain/executionFlow";
+import type { ExecutionFlow, FlowNode, FlowRegion } from "../domain/method";
+import type { MethodGraph, MethodNode, DiffGraph, DiffChange } from "../domain/method";
+import { computeLayeredLayout, computeCompoundFlowLayout, relationshipId, estimateNodeSize, positionWithinParent, type GraphLayout, type NodeSize } from "./positioning";
+export type { NodeSize } from "./positioning";
 
 export interface MethodNodeData extends Record<string, unknown> {
   method: MethodNode;
   classColor?: string;
+  diffChange?: DiffChange;
+  affected?: boolean;
   /**
    * Visual role used by `MethodNode.tsx` to style the node.
    * - `default`    : outside the selection's impact tree (dimmed on select)
@@ -37,16 +41,16 @@ export type RFCallEdge = Edge;
  * `[data-role]` CSS attribute selectors.
  */
 const EDGE_STYLE: Record<NodeRole, CSSProperties> = {
-  default: { stroke: "var(--border)", strokeWidth: 1.5, opacity: 0.4 },
-  selected: { stroke: "var(--accent)", strokeWidth: 2.5, opacity: 1 },
-  caller: { stroke: "var(--accent-caller)", strokeWidth: 2, opacity: 1 },
-  callee: { stroke: "var(--accent-callee)", strokeWidth: 2, opacity: 1 },
+  default: { stroke: "var(--graph-edge)", strokeWidth: 1.5, opacity: 0.4 },
+  selected: { stroke: "var(--graph-edge-selected)", strokeWidth: 2.5, opacity: 1 },
+  caller: { stroke: "var(--graph-caller)", strokeWidth: 2, opacity: 1 },
+  callee: { stroke: "var(--graph-callee)", strokeWidth: 2, opacity: 1 },
 };
 
 /** Opacity applied to nodes/edges outside the selection's impact tree. */
 export const DIMMED_NODE_OPACITY = 0.25;
 const DIMMED_EDGE_STYLE: CSSProperties = {
-  stroke: "var(--border)",
+  stroke: "var(--graph-edge)",
   strokeWidth: 1.5,
   opacity: 0.15,
 };
@@ -55,8 +59,6 @@ interface ClassNode {
   id: string;
   displayName: string;
   methods: MethodNode[];
-  x: number;
-  y: number;
 }
 
 export interface ClassTreeItem {
@@ -79,8 +81,6 @@ function groupByClass(graph: MethodGraph): Map<string, ClassNode> {
         id: classId,
         displayName: extractShortClassName(classId),
         methods: [],
-        x: 0,
-        y: 0,
       });
     }
     classes.get(classId)!.methods.push(method);
@@ -149,59 +149,12 @@ function topologicalSort(depGraph: {
   return result;
 }
 
-/**
- * Pre-measurement size estimate derived from the node's own text content.
- * Used on first paint before React Flow reports measured card sizes, and
- * as a fallback for nodes that were never measured. Width grows with the
- * longest rendered line (type or method name and arguments), so short, medium, and very
- * long method names each reserve proportional space — no fixed width is
- * ever assumed.
- */
-export function estimateNodeSize(method: MethodNode): NodeSize {
-  const longest = Math.max((method.containing_type ?? "").length, methodLabel(method).length);
-  // ~7.5px per glyph at the card's 12px font plus horizontal padding.
-  // Floor matches the CSS `min-width: 160px`; ceiling keeps pathological
-  // names from pushing columns off-screen (the card itself wraps).
-  const textWidth = longest * 7.5;
-  const width = Math.min(560, Math.max(160, Math.ceil(textWidth) + 33));
-  // Wrapped text rows for very long names add vertical space as well.
-  const wrappedRows = Math.max(
-    1,
-    Math.ceil(textWidth / Math.max(width - 33, 1)),
-  );
-  const height = 44 + wrappedRows * 16;
-  return { width, height };
-}
-
-/** Id of the top-left-most node (min x, then min y). */
-export function topLeftMostNodeId(nodes: RFMethodNode[]): string | null {
-  let best: RFMethodNode | null = null;
-  for (const node of nodes) {
-    if (
-      !best ||
-      node.position.x < best.position.x ||
-      (node.position.x === best.position.x &&
-        node.position.y < best.position.y)
-    ) {
-      best = node;
-    }
-  }
-  return best?.id ?? null;
-}
-
-/** Ordered class hierarchy shared by the graph layout and left explorer. */
+/** Explorer ordering is independent of graph coordinates. */
 export function orderedClasses(graph: MethodGraph): ClassTreeItem[] {
   const classes = groupByClass(graph);
   return topologicalSort(buildClassDependencyGraph(classes, graph)).map(
     ({ id, displayName, methods }) => ({ id, displayName, methods }),
   );
-}
-
-// A consistent type colour helps recognise classmates across different columns.
-function classColor(type: string): string {
-  let hash = 0;
-  for (const character of type) hash = (hash * 31 + character.charCodeAt(0)) | 0;
-  return `hsl(${((hash % 360) + 360) % 360}, 50%, 60%)`;
 }
 
 // Convert the computed layout into cards; measured sizes refine the first paint.
@@ -231,8 +184,8 @@ export function toReactFlowEdges(graph: MethodGraph, layout?: GraphLayout): RFCa
     animated: false,
     style: { ...EDGE_STYLE.default, ...(edge.kind === "calls" ? {} : { strokeDasharray: "5 4" }) },
     label: edge.kind === "calls" ? undefined : edge.kind,
-    labelStyle: { fill: "var(--fg-muted)", fontSize: 10 },
-    labelBgStyle: { fill: "var(--bg)" },
+    labelStyle: { fill: "var(--graph-edge-text)", fontSize: 10 },
+    labelBgStyle: { fill: "var(--graph-background)" },
     data: { role: "default", kind: edge.kind, points: layout?.routes.get(relationshipId(edge.source, edge.target, edge.kind)) },
   }));
 }
@@ -300,10 +253,7 @@ export function applySelection(
   return { nodes: nextNodes, edges: nextEdges };
 }
 
-export const FLOW_COLORS = {
-  normal: "#999999", true: "#4ec98b", false: "#e06c75", selected: "#61afef",
-  loop: "#e5c07b", exception: "#c678dd", endpoint: "#56b6c2",
-} as const;
+export const FLOW_COLORS = GRAPH_COLORS.flow;
 
 export interface FlowNodeData extends Record<string, unknown> {
   node: FlowNode;
@@ -318,15 +268,10 @@ export function toExecutionFlow(flow: ExecutionFlow, canNavigate: boolean, onNav
   const hierarchy = executionHierarchy(grouped);
   const layout = computeCompoundFlowLayout(grouped, hierarchy);
   const loopIds = new Set(grouped.nodes.filter(node => node.kind === "loop").map(node => node.id));
-  const relative = (id: string, parent?: string) => {
-    const point = layout.positions.get(id)!;
-    const origin = parent ? layout.positions.get(parent)! : { x: 0, y: 0 };
-    return { x: point.x - origin.x, y: point.y - origin.y };
-  };
   const depth = (id: string): number => { const parent = hierarchy.parents.get(id); return parent ? depth(parent) + 1 : 0; };
   const nodes: Node<FlowNodeData>[] = hierarchy.regions.slice().sort((a, b) => depth(a.id) - depth(b.id)).map(region => ({
     id: region.id, type: "executionGroup", parentNode: hierarchy.parents.get(region.id),
-    position: relative(region.id, hierarchy.parents.get(region.id)),
+    position: positionWithinParent(layout.positions, region.id, hierarchy.parents.get(region.id)),
     data: { node: { id: region.id, kind: "code", label: region.label, location: region.location, calls: [] }, region, canNavigate, onNavigate },
     style: layout.sizes.get(region.id), draggable: false, zIndex: 0,
     ariaLabel: `${region.kind}: ${region.label}`,
@@ -336,7 +281,7 @@ export function toExecutionFlow(flow: ExecutionFlow, canNavigate: boolean, onNav
     const outcome = incoming.length && incoming.every(edge => edge.kind === "true" && !loopIds.has(edge.source)) ? "true"
       : incoming.length && incoming.every(edge => edge.kind === "false" && !loopIds.has(edge.source)) ? "false" : undefined;
     nodes.push({ id: node.id, type: "execution", parentNode: hierarchy.owners.get(node.id),
-      position: relative(node.id, hierarchy.owners.get(node.id)),
+      position: positionWithinParent(layout.positions, node.id, hierarchy.owners.get(node.id)),
       data: { node, outcome, canNavigate, onNavigate }, style: layout.sizes.get(node.id), draggable: false, zIndex: 1,
       ariaLabel: `${node.kind}: ${node.label}`,
     });
@@ -353,4 +298,22 @@ export function toExecutionFlow(flow: ExecutionFlow, canNavigate: boolean, onNav
     };
   });
   return { nodes, edges };
+}
+
+// Impact colors describe project changes, independently of the selected node.
+export function applyDiff(nodes: RFMethodNode[], edges: RFCallEdge[], diff: DiffGraph) {
+  const affected = new Set(diff.affected_ids);
+  return {
+    nodes: nodes.map(node => {
+      const change = diff.node_changes[node.id], caller = !change && affected.has(node.id);
+      return { ...node,
+        data: { ...node.data, diffChange: change, affected: caller,
+          role: node.data.role === "selected" ? "selected" as const : "default" as const,
+          classColor: change ? GRAPH_COLORS.changed : caller ? GRAPH_COLORS.affectedCaller : GRAPH_COLORS.neutralType },
+        style: { ...node.style, opacity: change || caller || node.data.role === "selected" ? 1 : 0.5 },
+      };
+    }),
+    // Keep calls, implementations, and dispatch exactly as styled in Default view.
+    edges,
+  };
 }

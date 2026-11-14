@@ -15,8 +15,8 @@ the graph, Roslyn analyzes symbols, and SQLite stores the indexed graph locally.
 ```sh
 ./scripts/run-local.sh                         # build, stage, launch development
 ./scripts/run-local.sh --check-only
-./scripts/build-roslyn-bridge.sh osx-arm64     # publish both worker variants
-./scripts/collect-roslyn-bridge.sh osx-arm64   # stage both for packaging
+./scripts/build-csharp-analyzer.sh osx-arm64     # publish both worker variants
+./scripts/collect-csharp-analyzer.sh osx-arm64   # stage both for packaging
 
 # From apps/desktop:
 bun install
@@ -31,6 +31,49 @@ Electron's Node ABI. Local-run invokes it and verifies an in-memory DB before
 launching. Published worker bundles and local databases are gitignored.
 Each local run saves console output to `logs/run-local/<timestamp>-<pid>.log`
 (gitignored), with timestamped step progress, durations, and failure exit codes.
+
+## Branches and diff views
+
+For Git projects, the bottom bar shows the current branch immediately before View.
+Click it to switch branches or choose a comparison target. Branches are grouped
+by Local and remote name; only references already available locally are listed.
+Remote checkout uses or creates a local tracking branch. Switching preserves edits
+when Git can carry them safely and refuses overwrites; it never forces or stashes.
+All open projects in that checkout reindex after a switch. The current checkout
+persists in Git, and each project remembers its comparison target across sessions.
+
+View offers Default, Diff view: Uncommitted changes, Diff view: Compare with branch,
+and Code execution flow view. Git controls and both diff modes are hidden outside
+Git repositories. Uncommitted compares saved code against HEAD, including staged,
+unstaged, and non-ignored untracked source. Branch comparison uses the shared
+ancestor with the selected branch and includes saved uncommitted edits.
+
+Diff nodes show added/modified/removed badges and their complete caller chains,
+including historical callers of removed methods. Changed methods open a read-only
+Git-style code comparison with baseline and saved declarations. Added and removed
+methods have an empty side. Affected callers retain the normal source viewer.
+Comments and formatting inside methods count; line shifts and line-ending-only
+changes do not. Signature changes appear as removal plus addition.
+
+The first comparison analyzes an isolated temporary Git snapshot using the shared
+Roslyn worker. Baseline graphs live in SQLite TEMP tables, never the persistent
+project index. They are reused while a project stays open, replaced when the
+baseline changes, and deleted on project close. SQLite drops the tables when the
+connection closes. Exported source folders are removed after analysis. Comparisons
+do not checkout, fetch, or modify the working tree. Historical builds that need
+unavailable external source or submodules report an error instead of mixing code.
+
+## Graph positioning and colors
+
+`apps/desktop/src/graph/positioning.ts` owns graph geometry: card size estimates,
+cycle grouping, dependency columns, row ordering, clearance, edge routes, nested
+execution regions, and preserving the selected card on refresh. Components measure
+cards and render the returned coordinates. The algorithm includes short comments
+at each stage.
+
+`apps/desktop/src/graph/colors.ts` is the graph color config. Diff changes use violet
+and affected callers use pink. Added/modified/removed labels remain green/yellow/red;
+edges keep Default-view styling. Dependency warnings are hidden in Diff views.
 
 ## Architecture and indexing
 
@@ -119,9 +162,9 @@ explorer and search results, including on inactive tabs.
 
 ## Configuration and trust
 
-`CODEGRAPH_ROSLYN_BRIDGE` optionally points at a custom **protocol-v1** executable
+`CODEGRAPH_CSHARP_ANALYZER` optionally points at a custom **protocol-v1** executable
 (development/testing); an invalid override produces an error. Otherwise resolution
-is the Electron-supplied resource directory at `roslyn-bridge/<net8.0|net10.0>/`,
+is the Electron-supplied resource directory at `csharp-analyzer/<net8.0|net10.0>/`,
 then the exact development RID publish directory. `CODEGRAPH_DOTNET` optionally
 selects the dotnet command; normal SDK and common GUI-install locations are checked.
 
@@ -132,8 +175,8 @@ can run repository-controlled build logic. This is not a sandboxed code viewer.
 
 ```sh
 # Repository root: build variants separately (also works without MSBuild node reuse).
-dotnet build packages/roslyn-bridge/RoslynBridge.csproj -f net8.0 --disable-build-servers
-dotnet build packages/roslyn-bridge/RoslynBridge.csproj -f net10.0 --disable-build-servers
+dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj -f net8.0 --disable-build-servers
+dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj -f net10.0 --disable-build-servers
 # apps/desktop:
 bun run test
 bun run db:check
@@ -151,7 +194,7 @@ project references, duplicate signatures, multi-targeting and incremental change
 
 Implementation phases: worker packaging/protocol → MSBuild solution indexing →
 generic revision storage → Electron scheduler/IPC → lazy renderer queries → tests
-and documentation. See `electron/`, `packages/roslyn-bridge/`, `src/` and `tests/`.
+and documentation. See `electron/`, `packages/csharp-analyzer/`, `src/` and `tests/`.
 
 ## Experimental local explanations
 
@@ -229,3 +272,22 @@ a downloaded update. macOS automatic installation requires code signing.
 See [the release guide](docs/RELEASING.md) for version tags, signing secrets,
 artifact formats, token configuration, and publishing drafts. The first release
 with the native updater is `3.3.0`; development builds do not check the feed.
+
+## Electron UI regression tests
+
+From `apps/desktop`, run `bun run test:e2e --headed` to build and watch the suite,
+or `bun run test:e2e --headless` to run without visible windows. Subsequent runs
+can use `bun run test:e2e:run --headed` or `--headless` against prepared builds.
+Open results with `bun run test:e2e:report`. CI always uses headless Electron on
+all four platform jobs (Linux uses Xvfb). See [the E2E guide](apps/desktop/tests/e2e/README.md).
+
+Graph colours, including focus, callers, callees, diff impact and execution flow,
+are configured in `apps/desktop/src/graph/colors.ts`. Method cards have fixed
+dimensions; overflowing names scroll on hover, focus or selection. Their full
+signatures include parameter types and names. Drag the canvas or use Control
+mouse navigation in any view; double-click a node to toggle its code panel.
+Execution flow also tracks individual block visits in a breadcrumb trail.
+
+`packages/` groups separately built source components in this repository.
+The C# analyzer is in `packages/csharp-analyzer/`, and its staged runtime assets
+are in `apps/desktop/resources/csharp-analyzer/`.

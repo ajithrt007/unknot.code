@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+#
+# Publish framework-dependent net8/net10 workers for one OS.
+# End users need an installed .NET SDK; no SDK/MSBuild/runtime is bundled.
+# Building both variants requires the .NET 10 SDK.
+#
+# Usage:
+#   ./scripts/build-csharp-analyzer.sh <rid>
+#
+#   <rid>  one of osx-arm64, osx-x64, win-x64, win-arm64, linux-x64,
+#          linux-arm64
+#
+#   ./scripts/build-csharp-analyzer.sh osx-arm64
+#
+# The bundle is written to
+#   packages/csharp-analyzer/bin/Release/{net8.0,net10.0}/<rid>/publish/
+set -euo pipefail
+
+rid="${1:-}"
+if [[ -z "$rid" ]]; then
+  echo "usage: $0 <rid>" >&2
+  echo "rid must be one of: osx-arm64 osx-x64 win-x64 win-arm64 linux-x64 linux-arm64" >&2
+  exit 2
+fi
+case "$rid" in
+  osx-arm64|osx-x64|win-x64|win-arm64|linux-x64|linux-arm64) ;;
+  *) echo "unsupported rid: $rid" >&2; exit 2 ;;
+esac
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+helper_csproj="$repo_root/packages/csharp-analyzer/CSharpAnalyzer.csproj"
+
+echo "Publishing framework-dependent CSharpAnalyzer workers ($rid)..."
+publish_temp="$(mktemp -d)"
+trap 'rm -rf "$publish_temp"' EXIT
+for framework in net8.0 net10.0; do
+  echo "==> Publishing CSharpAnalyzer $framework ($rid)..."
+  # Publish fresh: reusing an old self-contained directory can leave runtime DLLs.
+  dotnet publish "$helper_csproj" -c Release -f "$framework" -r "$rid" --self-contained false --disable-build-servers -o "$publish_temp/$framework" -v minimal
+  publish_dir="$repo_root/packages/csharp-analyzer/bin/Release/$framework/$rid/publish"
+  rm -rf "$publish_dir"
+  mkdir -p "$(dirname "$publish_dir")"
+  mv "$publish_temp/$framework" "$publish_dir"
+done
+
+echo "Done. Workers are in packages/csharp-analyzer/bin/Release/{net8.0,net10.0}/$rid/publish/"

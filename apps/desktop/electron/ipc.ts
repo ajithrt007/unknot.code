@@ -1,16 +1,15 @@
 import { ipcMain, BrowserWindow, dialog, shell, app } from "electron";
 import { GraphService } from "./graphService";
-import { LocalLlm } from "./localLlm";
+import type { LlmService, AISetupService } from "./application";
 import { AppSettingsStore } from "./appSettings";
 import { UpdateService } from "./updateService";
-import { AISetup } from "./aiSetup";
 import { ExplanationRequest, SelectionExplanationRequest, LoadProgress, AppSettings } from "./types";
 
 function emitProgress(window: BrowserWindow | null, p: LoadProgress): void {
   window?.webContents.send("project-load-progress", p);
 }
 
-export function registerIpc(mainWindow: BrowserWindow, service: GraphService, llm: LocalLlm, settings: AppSettingsStore, updates: UpdateService, aiSetup: AISetup): void {
+export function registerIpc(mainWindow: BrowserWindow, service: GraphService, llm: LlmService, settings: AppSettingsStore, updates: UpdateService, aiSetup: AISetupService): void {
   let settingsWork: Promise<unknown> = Promise.resolve();
   const changeAI = (enabled: boolean, clear = false): Promise<AppSettings> => {
     const operation = settingsWork.catch(() => undefined).then(async () => {
@@ -61,6 +60,13 @@ export function registerIpc(mainWindow: BrowserWindow, service: GraphService, ll
   ipcMain.handle("unknot-code:cancel-explanation", (event, request: { request_id: string }) => {
     if (typeof request?.request_id === "string") llm.cancel(event.sender.id, request.request_id);
   });
+  ipcMain.handle("codegraph:git-context", (_event, args: { project_id: string }) => service.gitContext(args.project_id));
+  ipcMain.handle("codegraph:checkout-branch", (_event, args: { project_id: string; ref: string }) => service.checkoutBranch(args.project_id, args.ref));
+  ipcMain.handle("codegraph:set-diff", (_event, args: { project_id: string; request: import("./types").DiffRequest | null }) => service.setDiff(args.project_id, args.request));
+  ipcMain.handle("codegraph:diff-graph", (_event, args: { project_id: string; comparison_id: string; selected_id?: string | null }) => service.diffGraph(args.project_id, args.comparison_id, args.selected_id));
+  ipcMain.handle("codegraph:method-diff-source", (_event, args: { project_id: string; comparison_id: string; id: string }) => service.methodDiffSource(args.project_id, args.comparison_id, args.id));
+  ipcMain.handle("codegraph:baseline-source", (_event, args: { project_id: string; comparison_id: string; id: string }) => service.baselineSource(args.project_id, args.comparison_id, args.id));
+  ipcMain.handle("codegraph:poll-git", () => service.pollGit());
   ipcMain.handle("codegraph:list-projects", () => service.listProjects());
 
   ipcMain.handle(

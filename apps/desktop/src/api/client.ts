@@ -2,6 +2,7 @@
 // Electron main process (via the preload bridge).
 
 import type {
+  AnalysisWarning,
   AppSettings,
   AISetupState,
   AppUpdateState,
@@ -10,9 +11,15 @@ import type {
   ExplanationResult,
   ExplanationStatus,
   LoadedGraph,
+  GitContext,
+  DiffRequest,
+  DiffGraph,
+  DiffStatus,
+  RepositoryStatus,
   MethodNode,
   MethodGraph,
   MethodSource,
+  MethodDiffSource,
   MethodFlow,
   ProjectSummary,
   SearchMatch,
@@ -35,6 +42,15 @@ async function invoke<T>(channel: string, args?: unknown): Promise<T> {
 }
 
 export const backend = {
+  getGitContext: (projectId: string) => invoke<GitContext | null>("codegraph:git-context", { project_id: projectId }),
+  checkoutBranch: (projectId: string, ref: string) => invoke<void>("codegraph:checkout-branch", { project_id: projectId, ref }),
+  setDiff: (projectId: string, request: DiffRequest | null) => invoke<void>("codegraph:set-diff", { project_id: projectId, request }),
+  getDiffGraph: (projectId: string, comparison: string, selected?: string | null) => invoke<DiffGraph>("codegraph:diff-graph", { project_id: projectId, comparison_id: comparison, selected_id: selected }),
+  getMethodDiffSource: (projectId: string, comparison: string, id: string) => invoke<MethodDiffSource>("codegraph:method-diff-source", { project_id: projectId, comparison_id: comparison, id }),
+  getBaselineSource: (projectId: string, comparison: string, id: string) => invoke<MethodSource>("codegraph:baseline-source", { project_id: projectId, comparison_id: comparison, id }),
+  pollGit: () => invoke<void>("codegraph:poll-git"),
+  onRepositoryStatus: (listener: (status: RepositoryStatus) => void) => window.electronAPI.on("repository-status", p => listener(p as RepositoryStatus)),
+  onDiffStatus: (listener: (status: DiffStatus) => void) => window.electronAPI.on("diff-status", p => listener(p as DiffStatus)),
   getAISetupState: () => invoke<AISetupState>("unknot-code:get-ai-setup-state"),
   retryAISetup: () => invoke<AISetupState>("unknot-code:retry-ai-setup"),
   clearLocalAIFiles: () => invoke<AISetupState>("unknot-code:clear-local-ai-files"),
@@ -107,7 +123,7 @@ export const backend = {
       total: number;
     }) => void,
   ) => window.electronAPI.on("project-load-progress", (p) => listener(p as never)),
-  onIndexStatus: (listener: (status: { project_id: string; status: string; error?: string; revision?: string }) => void) =>
+  onIndexStatus: (listener: (status: { project_id: string; status: string; error?: string; revision?: string; warnings?: AnalysisWarning[] }) => void) =>
     window.electronAPI.on("project-index-status", p => listener(p as never)),
   pickPath: () => window.electronAPI.pickPath(),
 };

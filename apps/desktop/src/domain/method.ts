@@ -16,6 +16,8 @@ export interface MethodNode {
   name: string;
   /** Parameter types enclosed in parentheses, for example "(int, string)". */
   arguments: string;
+  /** Display signature with parameter types and names; older indexes use arguments. */
+  signature?: string;
   fully_qualified_name: string;
   display_name: string;
   containing_type: string;
@@ -27,7 +29,7 @@ export type RelationshipKind = "calls" | "implements" | "dispatches";
 
 /** Compact graph label from the separate fields supplied by storage. */
 export function methodLabel(method: MethodNode): string {
-  return `${method.name}${method.arguments}`;
+  return method.signature ?? `${method.name}${method.arguments}`;
 }
 
 export interface CallRelationship {
@@ -41,7 +43,10 @@ export interface MethodGraph {
   edges: CallRelationship[];
 }
 
+export interface AnalysisWarning { code: string; message: string; file_path: string }
+
 export interface LoadedGraph {
+  warnings?: AnalysisWarning[];
   project_id: string;
   source_path: string;
   graph: MethodGraph;
@@ -78,6 +83,17 @@ export interface MethodSource {
   start_line: number;
   version: string;
   editor_metadata?: EditorMetadata;
+}
+
+/** Declaration snapshots belonging to one completed Git comparison. */
+export interface MethodDiffSource {
+  comparison_id: string;
+  baseline_sha: string | null;
+  change: DiffChange;
+  original: MethodSource | null;
+  modified: MethodSource | null;
+  original_path: string | null;
+  modified_path: string | null;
 }
 
 export interface SearchMatch {
@@ -128,6 +144,30 @@ export function compareMethodOrder(a: MethodNode, b: MethodNode): number {
     .localeCompare((b.display_name || "").toLowerCase());
   return byDisplay !== 0 ? byDisplay : a.id.localeCompare(b.id);
 }
+
+export type WorkspaceView = "default" | "diff-uncommitted" | "diff-branch" | "execution";
+export interface GitBranch { ref: string; name: string; group: string; upstream: string | null; oid: string }
+export interface GitContext {
+  root: string; branch: string | null; head: string | null; branches: GitBranch[]; operation: string | null;
+}
+export interface RepositoryStatus {
+  project_id: string; context: GitContext | null; switching: boolean; refreshing: boolean; error?: string; unavailable?: string;
+}
+export type DiffChange = "added" | "modified" | "removed";
+export interface DiffGraph {
+  warnings?: AnalysisWarning[];
+  graph: MethodGraph;
+  node_changes: Record<string, DiffChange>;
+  edge_changes: Record<string, "added" | "removed">;
+  affected_ids: string[];
+  counts: { added: number; modified: number; removed: number };
+  baseline_sha: string | null; revision: string; comparison_id: string;
+}
+export interface DiffStatus {
+  project_id: string; comparison_id: string; status: "idle" | "updating" | "ready" | "error";
+  result?: DiffGraph; error?: string;
+}
+export interface DiffRequest { mode: "uncommitted" | "branch"; target_ref?: string }
 
 export interface ExplanationRequest {
   request_id: string;

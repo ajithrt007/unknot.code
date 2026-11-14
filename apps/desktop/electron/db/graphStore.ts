@@ -7,7 +7,7 @@ type Scopes = Record<string, string>;
 interface ProjectIndex { active_scopes: string; index_status: string; last_error: string | null }
 
 // json_each expands generic scope->revision metadata without additional tables.
-const active = `WITH active AS (SELECT s.key scope_key, s.value revision
+export const active = `WITH active AS (SELECT s.key scope_key, s.value revision
   FROM projects p, json_each(p.active_scopes) s WHERE p.id = @project),
   n AS (SELECT n.* FROM nodes n JOIN active a USING(scope_key, revision) WHERE n.project_id = @project),
   e AS (SELECT e.* FROM edges e JOIN active a USING(scope_key, revision) WHERE e.project_id = @project)`;
