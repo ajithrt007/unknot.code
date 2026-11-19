@@ -1,8 +1,6 @@
 const { test } = require("node:test");
+const { ProjectStore, GraphStore, FocusGraphCache } = require("../../dist-electron/databaseService.js");
 const assert = require("node:assert/strict");
-const { ProjectStore } = require("../../dist-electron/store.js");
-const { GraphStore } = require("../../dist-electron/db/graphStore.js");
-const { FocusGraphCache } = require("../../dist-electron/db/focusGraphCache.js");
 
 function fixture(t, capacity) {
   const registry = new ProjectStore(require("node:os").tmpdir(), { dbFileName: ":memory:" });

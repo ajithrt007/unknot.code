@@ -1,7 +1,6 @@
 const { test } = require("node:test");
+const { ProjectStore, GraphStore } = require("../../dist-electron/databaseService.js");
 const assert = require("node:assert/strict");
-const { ProjectStore } = require("../../dist-electron/store.js");
-const { GraphStore } = require("../../dist-electron/db/graphStore.js");
 
 function fixture(t) {
   const registry = new ProjectStore(require("node:os").tmpdir(), { dbFileName: ":memory:" });

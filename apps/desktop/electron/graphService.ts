@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { GitDiffService } from "./gitDiffService";
 import type { DiffRequest, DiffStatus, RepositoryStatus } from "./types";
-import { GraphDatabase } from "./db/graphDatabase";
+import { DatabaseService } from "./databaseService";
 import { RoslynWorker } from "./bridge";
 import { IndexScheduler, type IndexStatus } from "./indexScheduler";
 import { ExplanationError, selectionText, type ExplanationContext } from "./explanationContext";
@@ -16,7 +16,7 @@ export class GraphService {
   private closing = new Map<string, Promise<void>>();
   onRepositoryStatus: ((status: RepositoryStatus) => void) | null = null;
   onDiffStatus: ((status: DiffStatus) => void) | null = null;
-  private database!: GraphDatabase;
+  private database!: DatabaseService;
   private scheduler!: IndexScheduler;
   private watchers = new Map<string, chokidar.FSWatcher>();
   private watchedPaths = new WeakMap<chokidar.FSWatcher, Set<string>>();
@@ -26,7 +26,7 @@ export class GraphService {
   onIndexStatus: ((status: IndexStatus) => void) | null = null;
 
   async init(userDataDir: string, resourceDirs: string[]): Promise<void> {
-    this.database = new GraphDatabase(userDataDir);
+    this.database = new DatabaseService(userDataDir);
     await this.database.ready;
     this.scheduler = new IndexScheduler(this.database, new RoslynWorker(resourceDirs));
     this.gitDiff = new GitDiffService(this.database, this.scheduler, {

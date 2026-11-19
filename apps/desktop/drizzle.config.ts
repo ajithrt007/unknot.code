@@ -1,7 +1,6 @@
-import { defineConfig } from "drizzle-kit";
 
-export default defineConfig({
+export default {
   dialect: "sqlite",
-  schema: "./electron/db/schema.ts",
+  schema: "./electron/databaseService.ts",
   out: "./electron/db/migrations",
-});
+};

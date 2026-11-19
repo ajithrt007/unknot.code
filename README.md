@@ -5,7 +5,7 @@ the graph, Roslyn analyzes symbols, and SQLite stores the indexed graph locally.
 
 ## Requirements and development
 
-- Bun for desktop dependencies and builds.
+- Bun and Node.js 22.13 or newer for desktop dependencies and builds.
 - .NET **10 SDK** to build both analyzer variants. End users need a compatible
   installed **.NET SDK 8+**; a runtime alone is insufficient. `global.json`, target
   frameworks and workloads must also be supported by that installation.
@@ -26,9 +26,8 @@ bun run dev                                   # Vite; separate terminal: electro
 bun run dist                                  # installer; stage workers first
 ```
 
-`scripts/ensure-native-binding.sh` remains necessary: better-sqlite3 must match
-Electron's Node ABI. Local-run invokes it and verifies an in-memory DB before
-launching. Published worker bundles and local databases are gitignored.
+SQLite uses Electron’s built-in `node:sqlite`, with no native addon rebuild.
+Published worker bundles and local databases are gitignored.
 Each local run saves console output to `logs/run-local/<timestamp>-<pid>.log`
 (gitignored), with timestamped step progress, durations, and failure exit codes.
 
@@ -182,7 +181,7 @@ bun run test
 bun run db:check
 ```
 
-Tests use Node's test runner under Electron for native SQLite compatibility. They
+Tests use Node's test runner under Electron for its bundled SQLite runtime. They
 exercise staging/rollback, scope replacement, recursive cycles/long chains, queue
 coalescing, stale requests, close/cancel/crash handling and real MSBuild/Roslyn
 indexing. MSBuild uses local named pipes; restrictive sandboxes must permit them.

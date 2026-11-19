@@ -14,7 +14,7 @@
     "test:e2e:ai": "node ../../scripts/test-e2e.cjs ai",
     "test:e2e:report": "playwright show-report",
     "build": "tsc -b && vite build",
-    "build:electron": "tsc -p tsconfig.electron.json && node ../../scripts/finish-electron-build.cjs",
+    "build:electron": "node ../../scripts/prepare-electron-build.cjs && tsc -p tsconfig.electron.json && node ../../scripts/finish-electron-build.cjs",
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check",
     "preview": "vite preview",
@@ -25,7 +25,6 @@
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
-    "better-sqlite3": "12.11.1",
     "chokidar": "^4.0.3",
     "drizzle-orm": "^0.45.3",
     "electron-updater": "^6.6.2",
@@ -37,14 +36,12 @@
     "tar": "^7.5.0"
   },
   "devDependencies": {
-    "@electron/rebuild": "^3.7.2",
     "@playwright/test": "1.65.0",
-    "@types/better-sqlite3": "^9.6.0",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
     "drizzle-kit": "^0.31.11",
-    "electron": "^33.0.0",
+    "electron": "45.4.1",
     "electron-builder": "^25.1.8",
     "typescript": "^5.5.3",
     "vite": "^5.3.4"
@@ -54,8 +51,7 @@
     "url": "https://github.com/ajithrt007/unknot.code.git"
   },
   "trustedDependencies": [
-    "electron",
-    "better-sqlite3"
+    "electron"
   ],
   "author": {
     "name": "UnKnot Code",

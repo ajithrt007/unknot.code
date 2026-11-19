@@ -1,7 +1,7 @@
 import type { AnalysisWarning } from "./types";
 import { randomUUID } from "node:crypto";
 import { RoslynWorker, WorkerCrashError } from "./bridge";
-import { GraphDatabase } from "./db/graphDatabase";
+import { DatabaseService } from "./databaseService";
 import type { IndexEvent, IndexRequest } from "./workerProtocol";
 
 interface Root {
@@ -26,7 +26,7 @@ export class IndexScheduler {
   private activeId: string | null = null;
   onStatus: ((status: IndexStatus) => void) | null = null;
   onEvent: ((event: IndexEvent) => Promise<void>) | null = null;
-  constructor(private db: GraphDatabase, private worker: RoslynWorker) {}
+  constructor(private db: DatabaseService, private worker: RoslynWorker) {}
   open(id: string, path: string): void {
     if (this.roots.has(id)) return;
     this.roots.set(id, { id, path, seq: 0, dirty: new Map(), fullAt: 0, paused: false, queued: false, enqueuedAt: 0, due: 0, retries: 0, warnings: [], waiters: [] });

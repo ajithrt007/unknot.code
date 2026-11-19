@@ -1,5 +1,5 @@
 name: Prepare desktop
-description: Build the analyzer and prepare native Electron dependencies
+description: Build the analyzer and prepare Electron dependencies
 runs:
   using: composite
   steps:
@@ -25,13 +25,6 @@ runs:
       shell: bash
       working-directory: apps/desktop
       run: bun install --frozen-lockfile
-    - name: Rebuild Electron SQLite binding
-      shell: bash
-      working-directory: apps/desktop
-      run: bun x electron-rebuild --force --which-module better-sqlite3
-    - name: Verify native binding
-      shell: bash
-      run: node scripts/check-native-binding.cjs
     - name: Build analyzer workers
       shell: bash
       run: dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj --disable-build-servers

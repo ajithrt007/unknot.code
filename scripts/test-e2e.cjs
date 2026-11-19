@@ -19,8 +19,6 @@ if (mode === "prepare") {
   const rid = platform + "-" + process.arch;
   for (const script of ["build-csharp-analyzer.sh", "collect-csharp-analyzer.sh"])
     run("bash", [path.join(repo, "scripts", script), rid], repo);
-  run("bun", ["x", "electron-rebuild", "--force", "--which-module", "better-sqlite3"]);
-  run(process.execPath, [path.join(repo, "scripts/check-native-binding.cjs")], repo);
   run("bun", ["run", "build:electron"]); run("bun", ["run", "build"]);
 } else if (!["run", "debug", "ai"].includes(mode)) throw new Error("Unknown E2E mode: " + mode);
 const analyzer = path.join(desktop, "resources/csharp-analyzer/net10.0", process.platform === "win32" ? "CSharpAnalyzer.exe" : "CSharpAnalyzer");

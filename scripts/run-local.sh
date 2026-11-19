@@ -24,8 +24,6 @@
 #      (needs .NET 10 SDK) and stage them into
 #      `apps/desktop/resources/` so dev + packaged app embed it.
 #   3. `bun install` in apps/desktop (skipped when node_modules exists).
-#   3b. Ensure better-sqlite3 is compiled for Electron's Node ABI
-#       (rebuilds once per fresh install; no-op when up to date).
 #   4. Launch dev (`bun run electron:dev`) or package (`bun run dist`).
 #
 # After the app opens, analyze `examples/OrderSystem` (a directory, .csproj,
@@ -182,12 +180,6 @@ elif [[ -d "$frontend_dir/node_modules" ]]; then
 else
   run_step "Install frontend dependencies" bun install --cwd "$frontend_dir"
 fi
-
-# 2b. Native binding for Electron (better-sqlite3 must match Electron's
-#     Node ABI — the shipped prebuild targets system Node and segfaults).
-#     No-op when already built; rebuilds once after a fresh `bun install`.
-run_step "Verify native SQLite binding for Electron" \
-  "$repo_root/scripts/ensure-native-binding.sh" "$frontend_dir"
 
 # 3. Launch (or just verify with --check-only).
 if [[ "$CHECK_ONLY" -eq 1 ]]; then

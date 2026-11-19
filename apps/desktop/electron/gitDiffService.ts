@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
 import { baselineCommit, discoverRepository, exportCommit, gitContext, switchBranch, git } from "./git";
-import type { GraphDatabase } from "./db/graphDatabase";
+import type { DatabaseService } from "./databaseService";
 import type { IndexScheduler, IndexStatus } from "./indexScheduler";
 import type { AnalysisWarning, MethodDiffSource, DiffGraph, DiffRequest, DiffStatus, GitContext, RepositoryStatus } from "./types";
 
@@ -23,7 +23,7 @@ export class GitDiffService {
   private polling: Promise<void> | null = null;
   onRepository: ((status: RepositoryStatus) => void) | null = null;
   onDiff: ((status: DiffStatus) => void) | null = null;
-  constructor(private db: GraphDatabase, private scheduler: IndexScheduler, private host: Host) {}
+  constructor(private db: DatabaseService, private scheduler: IndexScheduler, private host: Host) {}
   async open(project: string, input: string): Promise<void> {
     if (this.sessions.has(project)) return;
     const root = await discoverRepository(input);

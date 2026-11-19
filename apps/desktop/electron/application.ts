@@ -99,7 +99,7 @@ export function startApplication(options: ApplicationOptions = {}): void {
     aiSetup.onChange = state => {
       for (const window of BrowserWindow.getAllWindows()) window.webContents.send("unknot-code:ai-setup-state", state);
     };
-    // SQLite database (codegraph.db) lives in userData (see db/client.ts).
+    // SQLite database (codegraph.db) lives in userData (see databaseService.ts).
     await service.init(app.getPath("userData"), resourceDirs());
     const install = async () => {
       await shutdown();

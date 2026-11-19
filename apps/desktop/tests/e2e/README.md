@@ -2,7 +2,7 @@
 
 From `apps/desktop`:
 
-- `bun run test:e2e --headed`: prepare analyzers, native binding and app builds, then watch the real Electron tests.
+- `bun run test:e2e --headed`: prepare analyzers and app builds, then watch the real Electron tests.
 - `bun run test:e2e --headless`: prepare and run without visible app windows (the default).
 - `bun run test:e2e:run --headed` or `--headless`: reuse prepared builds.
 - `bun run test:e2e:run --grep "semantic"`: run selected cases.
@@ -14,7 +14,7 @@ From `apps/desktop`:
   Missing assets fail preflight; the deterministic suite downloads no models.
 
 No global Playwright installation or browser download is needed. Requirements:
-Bun, Node 22+, Git, Bash (Git Bash on Windows), .NET SDK 10. The existing lower-level
+Bun, Node 22.13+, Git, Bash (Git Bash on Windows), .NET SDK 10. The existing lower-level
 tests also need SDK 8. On Linux use `xvfb-run -a bun run test:e2e:run --headless`.
 
 Headless means a real Electron BrowserWindow with `show: false` and background

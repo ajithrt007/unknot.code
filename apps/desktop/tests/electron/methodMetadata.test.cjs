@@ -1,10 +1,9 @@
 const { test } = require("node:test");
+const { ProjectStore, GraphStore } = require("../../dist-electron/databaseService.js");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { ProjectStore } = require("../../dist-electron/store.js");
-const { GraphStore } = require("../../dist-electron/db/graphStore.js");
 
 function method(id, name, args, kind = "method") {
   return { id, name, arguments: args, kind, language: "csharp", display_name: `C.${name}${args}`,
@@ -31,7 +30,7 @@ test("storage returns independent method names and arguments through every node 
     assert.equal(result.arguments, "(int, string)");
   }
   const row = registry.sqlite.prepare("SELECT name, arguments FROM nodes").get();
-  assert.deepEqual(row, { name: "GetOrder", arguments: "(int, string)" });
+  assert.deepEqual({ ...row }, { name: "GetOrder", arguments: "(int, string)" });
 });
 
 test("migration backfills existing nodes, overloads, tuple parameters, and top-level entries", t => {
@@ -75,5 +74,31 @@ test("migration backfills existing nodes, overloads, tuple parameters, and top-l
     } finally {
       registry.close();
     }
+  }
+});
+
+test("a failed migration rolls back all pending schema changes and leaves existing data intact", t => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "codegraph-migration-rollback-"));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const current = path.join(__dirname, "../../electron/db/migrations");
+  const broken = path.join(temp, "broken-migrations");
+  fs.cpSync(current, broken, { recursive: true });
+  const journalPath = path.join(broken, "meta/_journal.json");
+  const journal = JSON.parse(fs.readFileSync(journalPath, "utf8"));
+  const last = journal.entries[journal.entries.length - 1];
+  journal.entries.push({ ...last, idx: last.idx + 1, when: last.when + 1, tag: "9999_broken" });
+  fs.writeFileSync(journalPath, JSON.stringify(journal));
+  fs.writeFileSync(path.join(broken, "9999_broken.sql"), "CREATE TABLE must_rollback (id integer);\n--> statement-breakpoint\nINVALID SQL;");
+  const original = new ProjectStore(temp);
+  const project = original.upsert("/test/persisted");
+  original.close();
+  assert.throws(() => new ProjectStore(temp, { migrationsFolder: broken }));
+  const reopened = new ProjectStore(temp);
+  try {
+    assert.equal(reopened.byId(project.id).path, project.path);
+    assert.equal(reopened.sqlite.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name = 'must_rollback'").get().count, 0);
+    assert.equal(reopened.sqlite.prepare("SELECT count(*) AS count FROM __drizzle_migrations").get().count, journal.entries.length - 1);
+  } finally {
+    reopened.close();
   }
 });
