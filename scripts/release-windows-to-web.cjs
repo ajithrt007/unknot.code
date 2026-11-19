@@ -58,6 +58,14 @@ function originUrl(repo) {
   return command("git", ["remote", "get-url", "origin"], { cwd: repo, capture: true }).replace(/^git@github.com:/, "https://github.com/");
 }
 const credentialArgs = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"];
+function releaseByTag(tag) {
+  // GitHub's REST /releases/tags endpoint does not return unpublished drafts.
+  // The CLI can locate drafts by tag; query its numeric release ID via REST so
+  // private asset IDs, sizes and digests are available in both states.
+  const view = JSON.parse(command("gh", ["release", "view", tag, "--repo", "ajithrt007/unknot.code", "--json", "databaseId"], { capture: true }));
+  if (!Number.isSafeInteger(view.databaseId) || view.databaseId <= 0) throw new Error("Invalid GitHub release ID");
+  return JSON.parse(command("gh", ["api", `repos/ajithrt007/unknot.code/releases/${view.databaseId}`], { capture: true }));
+}
 async function main(args) {
   if (args.includes("--help")) {
     console.log("Usage: node scripts/release-windows-to-web.cjs [--web ../unknot.web] [--artifacts DIR] [--local-only] [--no-push] [--resume]\nBuilds Windows x64 NSIS locally on Windows or macOS. --local-only stages a real installer for local verification without GitHub credentials or publishing. --resume re-verifies an existing pinned manifest/draft after --no-push or a failed verification. See docs/windows-website-release.md."); return;
@@ -122,7 +130,7 @@ async function main(args) {
     let installer;
     let draft = true;
     if (values.resume) {
-      const remote = JSON.parse(command("gh", ["api", `repos/ajithrt007/unknot.code/releases/tags/${tag}`], { capture: true }));
+      const remote = releaseByTag(tag);
       if (remote.target_commitish !== sourceCommit || manifest.assets.some(asset => !remote.assets.some(value => value.id === asset.id && value.name === asset.name && value.size === asset.size))) throw new Error("Draft/release assets do not match the pinned manifest; refusing recovery");
       draft = remote.draft;
       artifacts = path.join(temporary, "assets"); fs.mkdirSync(artifacts);
@@ -138,11 +146,11 @@ async function main(args) {
       checkSources();
       manifest = { version, sourceCommit, sourceTreeSha256: built.sourceTreeSha256, repository: "ajithrt007/unknot.code", releaseTag: tag, installer, ...(local ? { localOnly: true } : {}), assets };
       if (!local) {
-        const existing = JSON.parse(command("gh", ["api", "repos/ajithrt007/unknot.code/releases?per_page=100"], { capture: true }));
+        const existing = JSON.parse(command("gh", ["api", "--paginate", "--slurp", "repos/ajithrt007/unknot.code/releases?per_page=100"], { capture: true })).flat();
         if (existing.some(release => release.tag_name === tag)) throw new Error(`${tag} already exists. Use --resume with its pending manifest, or use a new version; never overwrite published assets.`);
         command("gh", ["release", "create", tag, "--repo", "ajithrt007/unknot.code", "--target", sourceCommit, "--title", `UnKnot Code ${version} — Windows x64`, "--notes", "Windows x64 Setup installer and website update feed.", "--draft"]);
         command("gh", ["release", "upload", tag, ...assets.map(asset => path.join(artifacts, asset.name)), "--repo", "ajithrt007/unknot.code"]);
-        const uploaded = JSON.parse(command("gh", ["api", `repos/ajithrt007/unknot.code/releases/tags/${tag}`], { capture: true }));
+        const uploaded = releaseByTag(tag);
         manifest.assets = assets.map(asset => {
           const remote = uploaded.assets.find(item => item.name === asset.name && item.size === asset.size);
           if (!remote) throw new Error(`Uploaded release asset missing: ${asset.name}`);
