@@ -5,12 +5,14 @@ import { parseEnv } from "node:util";
 import type { AppUpdateState } from "./types";
 
 export const releaseRepository = { owner: "ajithrt007", repo: "unknot.code" };
+export const windowsUpdateUrl = "https://unknotcode.com/downloads/windows/x64/";
 type Driver = Pick<AppUpdater, "on" | "removeListener" | "setFeedURL" | "checkForUpdates" | "downloadUpdate" | "autoDownload" | "autoInstallOnAppQuit" | "allowPrerelease" | "allowDowngrade" | "logger">;
 type UpdateEvent = Parameters<AppUpdater["on"]>[0];
 interface Options {
   version: string;
   packaged: boolean;
   platform?: string;
+  arch?: string;
   appImage?: boolean;
   portable?: boolean;
   token?: string;
@@ -38,11 +40,13 @@ export class UpdateService {
   private lastCheck = 0;
   private token: string | undefined;
   private supported: boolean;
+  private publicFeed: boolean;
   onChange: ((state: AppUpdateState) => void) | null = null;
 
   constructor(private driver: Driver, private options: Options, private install: () => Promise<void>) {
     this.token = options.token?.trim() || undefined;
     const platform = options.platform ?? process.platform;
+    this.publicFeed = platform === "win32" && (options.arch ?? process.arch) === "x64";
     this.supported = options.packaged && !options.portable && (platform !== "linux" || options.appImage === true);
     this.state = { status: this.supported ? "idle" : "disabled", app_version: options.version };
     if (!this.supported) {
@@ -50,7 +54,7 @@ export class UpdateService {
         : "Use the Windows installer or Linux AppImage for automatic updates; this package updates manually.";
       return;
     }
-    if (options.configError || !this.token) {
+    if (!this.publicFeed && (options.configError || !this.token)) {
       this.state = { ...this.state, status: "error", error: options.configError ?? "Private updates require UNKNOT_CODE_UPDATE_TOKEN with read access to this GitHub repository." };
       return;
     }
@@ -59,7 +63,8 @@ export class UpdateService {
     driver.autoInstallOnAppQuit = false; // Install only after the explicit Restart action.
     driver.allowPrerelease = false;
     driver.allowDowngrade = false;
-    driver.setFeedURL({ provider: "github", ...releaseRepository, private: true, token: this.token });
+    driver.setFeedURL(this.publicFeed ? { provider: "generic", url: windowsUpdateUrl }
+      : { provider: "github", ...releaseRepository, private: true, token: this.token });
     this.listen("checking-for-update", () => this.set({ status: "checking" }));
     this.listen("update-not-available", () => this.set({ status: "up-to-date" }));
     this.listen("update-available", info => this.set({ status: "available", version: info.version, notes: this.notes(info.releaseNotes) }));
@@ -90,14 +95,14 @@ export class UpdateService {
   get(): AppUpdateState { return { ...this.state }; }
 
   start(): void {
-    if (!this.supported || !this.token || this.options.configError || this.timers.length) return;
+    if (!this.supported || (!this.publicFeed && (!this.token || this.options.configError)) || this.timers.length) return;
     const startup = setTimeout(() => { void this.check(false); }, 5000);
     const periodic = setInterval(() => { void this.check(false); }, 6 * 60 * 60 * 1000);
     startup.unref(); periodic.unref();
     this.timers.push(startup, periodic);
   }
   async check(manual = true): Promise<AppUpdateState> {
-    if (!this.supported || !this.token || this.options.configError) return this.get();
+    if (!this.supported || (!this.publicFeed && (!this.token || this.options.configError))) return this.get();
     if (["available", "downloading", "downloaded"].includes(this.state.status)) return this.get();
     if (this.checking) return this.checking;
     if (!manual && Date.now() - this.lastCheck < 30 * 60 * 1000) return this.get();

@@ -13,13 +13,13 @@ class Driver extends EventEmitter {
 }
 function fixture(t, options = {}) {
   const driver = new Driver(); let installs = 0;
-  const service = new UpdateService(driver, { version: "3.3.0", packaged: true, platform: "win32", token: "example-read-token", ...options }, async () => { installs++; });
+  const service = new UpdateService(driver, { version: "3.3.0", packaged: true, platform: "win32", arch: "x64", token: "example-read-token", ...options }, async () => { installs++; });
   t.after(() => service.dispose());
   return { driver, service, installs: () => installs };
 }
 
 test("updates stay offline in development/manual packages and require a private read token", async t => {
-  for (const options of [{packaged:false}, {platform:"linux",appImage:false}, {portable:true}, {token:""}, {token:"   "}]) {
+  for (const options of [{packaged:false}, {platform:"linux",appImage:false}, {portable:true}, {platform:"darwin",token:""}, {platform:"darwin",token:"   "}]) {
     const f = fixture(t, options);
     await f.service.check(); f.service.start();
     assert.equal(f.driver.checks, 0);
@@ -28,9 +28,9 @@ test("updates stay offline in development/manual packages and require a private 
   }
 });
 
-test("private updates progress through check/download and install only after explicit restart", async t => {
+test("public Windows x64 updates progress and install only after explicit restart", async t => {
   const f = fixture(t);
-  assert.deepEqual(f.driver.feed, {provider:"github",owner:"ajithrt007",repo:"unknot.code",private:true,token:"example-read-token"});
+  assert.deepEqual(f.driver.feed, {provider:"generic",url:"https://unknotcode.com/downloads/windows/x64/"});
   assert.equal(f.driver.autoDownload, true); assert.equal(f.driver.autoInstallOnAppQuit, false);
   assert.equal(f.driver.allowPrerelease, false); assert.equal(f.driver.allowDowngrade, false);
   await assert.rejects(f.service.restart(), /Download an update/);
@@ -45,6 +45,18 @@ test("private updates progress through check/download and install only after exp
   await f.service.restart(); assert.equal(f.installs(), 1);
   assert.deepEqual(states, ["checking","available","downloading","downloaded"]);
   assert.ok(!JSON.stringify(f.service.get()).includes("example-read-token"));
+});
+
+test("Windows x64 uses the public feed without private credentials", async t => {
+  const f = fixture(t, { token: "", configError: "Unreadable private credentials" });
+  await f.service.check();
+  assert.equal(f.driver.checks, 1);
+  assert.equal(f.driver.feed.provider, "generic");
+});
+
+test("other architectures retain the private feed", t => {
+  const f = fixture(t, { arch: "arm64" });
+  assert.equal(f.driver.feed.provider, "github");
 });
 
 test("checks coalesce, automatic remount checks are throttled, and errors redact tokens", async t => {

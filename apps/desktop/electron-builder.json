@@ -29,9 +29,12 @@
   "win": {
     "icon": "build/icon.ico",
     "target": [
-      "nsis",
-      "portable"
-    ]
+      "nsis"
+    ],
+    "publish": {
+      "provider": "generic",
+      "url": "https://unknotcode.com/downloads/windows/x64/"
+    }
   },
   "linux": {
     "icon": "build/icon.png",
@@ -52,9 +55,6 @@
   },
   "nsis": {
     "artifactName": "UnKnot-Code-${version}-win-${arch}-setup.${ext}"
-  },
-  "portable": {
-    "artifactName": "UnKnot-Code-${version}-win-${arch}-portable.${ext}"
   },
   "npmRebuild": false
 }

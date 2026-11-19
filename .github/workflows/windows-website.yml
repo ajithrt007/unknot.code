@@ -1,0 +1,49 @@
+name: Windows website build
+run-name: website-windows-${{ inputs.request_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: Exact committed source to package
+        type: string
+        required: true
+      request_id:
+        description: Release command identifier
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_commit }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+      - name: Build and test Windows x64 Setup only
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: node scripts/build-windows-release.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-setup
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            apps/desktop/release/windows-x64/*-setup.exe
+            apps/desktop/release/windows-x64/*.blockmap
+            apps/desktop/release/windows-x64/latest.yml
+            apps/desktop/release/windows-x64/release-provenance.json
