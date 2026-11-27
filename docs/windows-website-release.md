@@ -15,7 +15,7 @@ verifies full HTTP downloads, SHA-256/size, byte ranges and a real Playwright
 browser download. Other platforms remain coming soon. No GitHub sign-in is needed
 for this local-only path, and no Actions workflow runs.
 
-Requirements: Node.js 22.13+, Bun, .NET 8 and 10 SDKs, installed desktop/website
+Requirements: Node.js 22.13+, Bun, the .NET 11 SDK, installed desktop/website
 dependencies and Chromium (`cd ../unknot.web && bun x playwright install chromium`).
 Network access is required for dependencies and official Windows binaries.
 
@@ -23,7 +23,9 @@ On macOS the build uses a temporary isolated app directory. SQLite is provided b
 Electron's Node runtime, so no platform-specific SQLite addon is downloaded.
 Analyzer workers are cross-published for win-x64. Existing JavaScript PE resource
 libraries preserve product branding; the installed electron-builder builds NSIS
-without Wine or Windows CI. The local Mac result is unsigned.
+without Wine or Windows CI. The local Mac result is unsigned. The Python worker is
+included in the installer; Python analysis requires Python 3.10 or later on the
+user's machine.
 
 On Windows x64 the command uses the standard native electron-builder NSIS path.
 This branch must be verified on Windows; the Mac cross-build does not establish
