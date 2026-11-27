@@ -1,7 +1,7 @@
 {
   "name": "unknot-code-desktop",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.3.1",
   "type": "module",
   "description": "UnKnot Code desktop app — React + React Flow frontend, Electron shell, Roslyn analyzer subprocess",
   "main": "dist-electron/main.js",

@@ -85,12 +85,19 @@ async function build(output) {
     }
     const config = JSON.parse(fs.readFileSync(path.join(desktop, "electron-builder.json"), "utf8"));
     config.directories = { ...config.directories, output };
+    // The temporary macOS packaging directory is not inside the source tree.
+    // Resolve the Python worker from the checkout instead of relative to it.
+    config.extraResources = config.extraResources.map(resource => resource.to === "python-analyzer"
+      ? { ...resource, from: path.join(root, "packages/python-analyzer") } : resource);
     if (process.platform === "darwin") { config.npmRebuild = false; config.win.signAndEditExecutable = false; }
     const builder = require(path.join(desktop, "node_modules/electron-builder"));
     const targets = builder.Platform.WINDOWS.createTarget(["nsis"], builder.Arch.x64);
     await builder.build({ projectDir: app, targets, publish: "never", config: { ...config, electronVersion: require(path.join(desktop, "node_modules/electron/package.json")).version,
       afterPack: async context => {
         assertWindowsX64(path.join(context.appOutDir, "UnKnot Code.exe"));
+        if (!fs.existsSync(path.join(context.appOutDir, "resources/python-analyzer/worker.py"))) {
+          throw new Error("Packaged Python analyzer is missing");
+        }
         if (process.platform === "darwin") editWindowsResources(path.join(context.appOutDir, "UnKnot Code.exe"), pkg.version);
       } } });
     const after = sourceSnapshot();
