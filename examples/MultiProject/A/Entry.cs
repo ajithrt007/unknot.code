@@ -9,7 +9,9 @@ namespace Same
 {
     public static class Duplicate
     {
-        public static int Ping() => 1;
+        public static int Ping() => 5;
+
+        public static int Pong() => 2;
     }
 }
 #if NET8_0

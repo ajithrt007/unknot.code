@@ -76,10 +76,10 @@ async function build(output) {
   try {
     const staged = path.join(app, "resources/csharp-analyzer");
     fs.rmSync(staged, { recursive: true, force: true });
-    for (const framework of ["net8.0", "net10.0"]) {
+    for (const framework of ["net8.0", "net10.0", "net11.0"]) {
       const target = path.join(staged, framework);
       run("dotnet", ["publish", "packages/csharp-analyzer/CSharpAnalyzer.csproj", "-c", "Release", "-f", framework,
-        "-r", "win-x64", "--self-contained", "false", "--disable-build-servers", "-o", target]);
+        "-r", "win-x64", "-p:RuntimeIdentifiers=", "--self-contained", "false", "--disable-build-servers", "-o", target]);
       for (const name of fs.readdirSync(target)) if (name.endsWith(".pdb")) fs.unlinkSync(path.join(target, name));
       assertWindowsX64(path.join(target, "CSharpAnalyzer.exe"));
     }

@@ -14,14 +14,28 @@ export interface ProjectTab {
   focusRequest: { id: string; nonce: number } | null;
 }
 export interface OpenLogLine { time: string; text: string }
-const key = (id: string) => `codegraph:lastSelected:${id}`;
-function stored(id: string): string | null { try { return localStorage.getItem(key(id)); } catch { return null; } }
+const key = (id: string) => `unknotcode:lastSelected:${id}`;
+function stored(id: string): string | null {
+  try {
+    const legacy = `codegraph:lastSelected:${id}`;
+    const value = localStorage.getItem(key(id)) ?? localStorage.getItem(legacy);
+    if (value !== null) localStorage.setItem(key(id), value);
+    localStorage.removeItem(legacy);
+    return value;
+  } catch { return null; }
+}
 function remember(id: string, method: string | null): void {
   try { if (method) localStorage.setItem(key(id), method); else localStorage.removeItem(key(id)); } catch { /* Optional UI preference. */ }
 }
-const targetKey = (id: string) => `codegraph:comparisonTarget:${id}`;
+const targetKey = (id: string) => `unknotcode:comparisonTarget:${id}`;
 function storedTarget(id: string): string {
-  try { return localStorage.getItem(targetKey(id)) ?? ""; } catch { return ""; }
+  try {
+    const legacy = `codegraph:comparisonTarget:${id}`;
+    const value = localStorage.getItem(targetKey(id)) ?? localStorage.getItem(legacy);
+    if (value !== null) localStorage.setItem(targetKey(id), value);
+    localStorage.removeItem(legacy);
+    return value ?? "";
+  } catch { return ""; }
 }
 function rememberTarget(id: string, ref: string): void {
   try { if (ref) localStorage.setItem(targetKey(id), ref); else localStorage.removeItem(targetKey(id)); } catch { /* Optional UI preference. */ }

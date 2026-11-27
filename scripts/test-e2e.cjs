@@ -21,8 +21,8 @@ if (mode === "prepare") {
     run("bash", [path.join(repo, "scripts", script), rid], repo);
   run("bun", ["run", "build:electron"]); run("bun", ["run", "build"]);
 } else if (!["run", "debug", "ai"].includes(mode)) throw new Error("Unknown E2E mode: " + mode);
-const analyzer = path.join(desktop, "resources/csharp-analyzer/net10.0", process.platform === "win32" ? "CSharpAnalyzer.exe" : "CSharpAnalyzer");
-for (const file of [analyzer, path.join(desktop, "dist-electron/application.js"), path.join(desktop, "dist/renderer/index.html")])
+const analyzers = ["net8.0", "net10.0", "net11.0"].map(framework => path.join(desktop, "resources/csharp-analyzer", framework, process.platform === "win32" ? "CSharpAnalyzer.exe" : "CSharpAnalyzer"));
+for (const file of [...analyzers, path.join(desktop, "dist-electron/application.js"), path.join(desktop, "dist/renderer/index.html")])
   if (!fs.existsSync(file)) throw new Error("Missing prepared app: " + file + ". Run bun run test:e2e first.");
 if (mode === "ai") {
   const assets = process.env.UNKNOT_E2E_AI_ASSETS;

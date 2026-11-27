@@ -4,9 +4,9 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Build.Locator;
-using CodeGraph.CSharpAnalyzer.Models;
+using UnKnotCode.CSharpAnalyzer.Models;
 
-namespace CodeGraph.CSharpAnalyzer;
+namespace UnKnotCode.CSharpAnalyzer;
 
 public static class Program
 {
@@ -80,7 +80,8 @@ public static class Program
             await outputWriter.Send(
                 ResponseType.Error,
                 code: ErrorCode.SdkMissing,
-                message: "Install a compatible .NET SDK (8+). " + ex.Message);
+                message: $"Could not locate a compatible MSBuild installation for the analyzer running on {System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription}. " +
+                    "Check the installed SDKs, their architecture, DOTNET_ROOT, and any global.json SDK requirements. " + ex.Message);
             return false;
         }
     }

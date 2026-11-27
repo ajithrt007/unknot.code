@@ -15,6 +15,7 @@ runs:
           8.0.x
           9.0.x
           10.0.x
+          11.0.x
     - name: Linux system dependencies
       if: runner.os == 'Linux'
       shell: bash

@@ -6,17 +6,17 @@ the graph, Roslyn analyzes symbols, and SQLite stores the indexed graph locally.
 ## Requirements and development
 
 - Bun and Node.js 22.13 or newer for desktop dependencies and builds.
-- .NET **10 SDK** to build both analyzer variants. End users need a compatible
-  installed **.NET SDK 8+**; a runtime alone is insufficient. `global.json`, target
+- .NET **11 SDK** to build all analyzer variants. End users need a compatible
+  installed **.NET SDK 8–11**; a runtime alone is insufficient. `global.json`, target
   frameworks and workloads must also be supported by that installation.
 - Workers are published with `--self-contained false`: no runtime or SDK bundled.
-  SDK 8–9 selects net8/Roslyn 4.14; SDK 10+ selects net10/Roslyn 5.9.
+  SDK 8–9 selects net8/Roslyn 4.14; SDK 10 selects net10 and SDK 11 selects net11, both using Roslyn 5.9. Newer SDKs require an app update.
 
 ```sh
 ./scripts/run-local.sh                         # build, stage, launch development
 ./scripts/run-local.sh --check-only
-./scripts/build-csharp-analyzer.sh osx-arm64     # publish both worker variants
-./scripts/collect-csharp-analyzer.sh osx-arm64   # stage both for packaging
+./scripts/build-csharp-analyzer.sh osx-arm64     # publish worker variants
+./scripts/collect-csharp-analyzer.sh osx-arm64   # stage them for packaging
 
 # From apps/desktop:
 bun install
@@ -141,7 +141,7 @@ never downloads the full project graph. Explorer classes load their methods only
 when expanded. Source search uses indexed method spans; completion suggests method
 names from SQLite, not semantic IntelliSense.
 
-Graph commands use `codegraph:`; experimental explanation commands use
+Graph commands use `unknotcode:`; experimental explanation commands use
 `unknot-code:`. Renderer access is centralized in `src/api/client.ts`.
 
 | Commands | Why they exist |
@@ -161,11 +161,11 @@ explorer and search results, including on inactive tabs.
 
 ## Configuration and trust
 
-`CODEGRAPH_CSHARP_ANALYZER` optionally points at a custom **protocol-v1** executable
-(development/testing); an invalid override produces an error. Otherwise resolution
-is the Electron-supplied resource directory at `csharp-analyzer/<net8.0|net10.0>/`,
-then the exact development RID publish directory. `CODEGRAPH_DOTNET` optionally
-selects the dotnet command; normal SDK and common GUI-install locations are checked.
+The analyzer is resolved from the Electron-supplied resource directory at
+`csharp-analyzer/<net8.0|net10.0|net11.0>/`, then the development RID publish directory.
+The SDK is discovered through `PATH` and common GUI-install locations.
+
+Python projects use Python 3.10 or newer without installing project dependencies. The analyzer prefers `.venv` or `venv` in the opened project, then searches for a system interpreter and installed uv-managed Python versions. Set `UNKNOT_CODE_PYTHON` to an executable path to override discovery. Open a Python file or project folder; mixed C# and Python folders are indexed together. Python analysis is static, so dynamic or ambiguous calls are omitted and some execution constructs are reported as unsupported.
 
 Open only trusted repositories: MSBuild evaluation, restore and project tooling
 can run repository-controlled build logic. This is not a sandboxed code viewer.
@@ -176,6 +176,7 @@ can run repository-controlled build logic. This is not a sandboxed code viewer.
 # Repository root: build variants separately (also works without MSBuild node reuse).
 dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj -f net8.0 --disable-build-servers
 dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj -f net10.0 --disable-build-servers
+dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj -f net11.0 --disable-build-servers
 # apps/desktop:
 bun run test
 bun run db:check

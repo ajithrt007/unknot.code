@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
-    <RootNamespace>CodeGraph.CSharpAnalyzer</RootNamespace>
+    <RootNamespace>UnKnotCode.CSharpAnalyzer</RootNamespace>
     <AssemblyName>CSharpAnalyzer</AssemblyName>
     <!--
       Electron owns one NDJSON worker. Framework-dependent publishing reuses
@@ -21,7 +21,7 @@
     <RoslynVersion>4.14.0</RoslynVersion>
     <BridgeBuildVersion>17.11.48</BridgeBuildVersion>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0'">
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0' Or '$(TargetFramework)' == 'net11.0'">
     <RoslynVersion>5.9.0</RoslynVersion>
     <BridgeBuildVersion>18.0.2</BridgeBuildVersion>
   </PropertyGroup>

@@ -136,7 +136,7 @@ export function MethodEditor({
         {method && source ? (
           <Editor
             height="100%"
-            language="csharp"
+            language={(method.file_path ?? "").toLowerCase().endsWith(".py") ? "python" : "csharp"}
             theme="unknot-dark"
             beforeMount={defineCodeTheme}
             value={draft ?? source.code}
@@ -158,7 +158,7 @@ export function MethodEditor({
                 editor.layout({ width: element.clientWidth, height: element.clientHeight });
               }
               provider.current?.dispose();
-              provider.current = monaco.languages.registerCompletionItemProvider("csharp", {
+              provider.current = monaco.languages.registerCompletionItemProvider((method.file_path ?? "").toLowerCase().endsWith(".py") ? "python" : "csharp", {
                 async provideCompletionItems(model, position, _context, token) {
                   if (historicalRef.current || model !== editor.getModel()) return { suggestions: [] };
                   const word = model.getWordUntilPosition(position);

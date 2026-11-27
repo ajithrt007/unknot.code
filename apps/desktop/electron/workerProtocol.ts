@@ -6,6 +6,8 @@ export interface IndexRequest {
   request_id: string;
   project_id: string;
   root_path: string;
+  // Original project path used to locate its interpreter for exported Git baselines.
+  interpreter_root?: string;
   // Index every project scope instead of only affected scopes.
   full_index: boolean;
   changed_paths: string[];

@@ -6,10 +6,10 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
-using CodeGraph.CSharpAnalyzer.Models;
-using CodeGraph.CSharpAnalyzer.Analysis;
+using UnKnotCode.CSharpAnalyzer.Models;
+using UnKnotCode.CSharpAnalyzer.Analysis;
 
-namespace CodeGraph.CSharpAnalyzer;
+namespace UnKnotCode.CSharpAnalyzer;
 
 internal sealed class ProtocolWriter
 {

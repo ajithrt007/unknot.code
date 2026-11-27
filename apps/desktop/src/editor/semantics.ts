@@ -50,7 +50,7 @@ export function attachSemantics(editor: Monaco.editor.IStandaloneCodeEditor, mon
     const range = snippetRange(reference, source, lines);
     return range ? [{ range, id: reference.target_id }] : [];
   });
-  const provider = monaco.languages.registerDocumentSemanticTokensProvider("csharp", {
+  const provider = monaco.languages.registerDocumentSemanticTokensProvider(model.getLanguageId?.() ?? "csharp", {
     getLegend: () => ({ tokenTypes: semanticKinds, tokenModifiers: [] }),
     provideDocumentSemanticTokens: candidate => candidate === model ? { data: encodeSemanticTokens(source) } : null,
     releaseDocumentSemanticTokens: () => {},

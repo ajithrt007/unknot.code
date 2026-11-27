@@ -16,6 +16,13 @@
       "filter": [
         "**/*"
       ]
+    },
+    {
+      "from": "../../packages/python-analyzer",
+      "to": "python-analyzer",
+      "filter": [
+        "*.py"
+      ]
     }
   ],
   "mac": {

@@ -7,7 +7,7 @@ import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlit
 import type { ProjectSummary, MethodGraph, MethodNode, SearchMatch, EditorMetadata, MethodFlow, CallRelationship, DiffGraph, MethodSource } from "./types";
 import type { IndexEvent, IndexedNode } from "./workerProtocol";
 // Schema
-// Drizzle models for the UnKnot Code SQLite database (`codegraph.db`).
+// Drizzle models for the UnKnot Code SQLite database (`unknotcode.db`).
 //
 // Add future tables (cached graphs, settings, …) here and regenerate
 // migrations with:
@@ -73,7 +73,7 @@ export type NewProjectRow = typeof projects.$inferInsert;
 // folder — see package.json.)
 
 
-export const DB_FILE = "codegraph.db";
+export const DB_FILE = "unknotcode.db";
 
 export interface OpenDbOptions {
   /** Override the migrations folder (tests, custom installs). */
@@ -110,7 +110,10 @@ export function openDatabase(
   opts: OpenDbOptions = {},
 ): OpenDbResult {
   fs.mkdirSync(userDataDir, { recursive: true });
-  const fileName = opts.dbFileName ?? DB_FILE;
+  // Keep using an existing database from before the rename, including its WAL.
+  const legacyFile = "codegraph.db";
+  const fileName = opts.dbFileName ?? (fs.existsSync(path.join(userDataDir, DB_FILE))
+    ? DB_FILE : fs.existsSync(path.join(userDataDir, legacyFile)) ? legacyFile : DB_FILE);
   const sqlite = new DatabaseSync(fileName === ":memory:" ? fileName : path.join(userDataDir, fileName), { timeout: 5000 });
   try {
     sqlite.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
@@ -153,7 +156,7 @@ function transaction<T>(sqlite: DatabaseSync, operation: () => T): () => T {
 
 // Project registry
 // Project registry backed by Node SQLite.
-// Lives in `userData/codegraph.db`; schema and migrations in `db/`.
+// Lives in `userData/unknotcode.db`; schema and migrations in `db/`.
 // Public API (list/upsert/byId/remove) is what GraphService and the IPC
 // layer consume.
 

@@ -30,6 +30,15 @@ test("shared layout restores widths and visibility across independent loads", ()
   assert.deepEqual(readPanelLayout(saved), layout);
 });
 
+test("layout from before the rename remains available", () => {
+  const layout = { explorerOpen: false, editorOpen: true, explorerWidth: 320, editorWidth: 620 };
+  const values = new Map([["codegraph:layout:v1", JSON.stringify(layout)]]);
+  const saved = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  assert.deepEqual(readPanelLayout(saved), layout);
+  writePanelLayout(saved, defaultPanelLayout);
+  assert.deepEqual(readPanelLayout(saved), defaultPanelLayout);
+});
+
 test("invalid storage falls back per field and enforces panel minimums", () => {
   for (const value of ["{", "null", "3", '"text"', "[]"]) {
     assert.deepEqual(readPanelLayout(storage(value)), defaultPanelLayout);

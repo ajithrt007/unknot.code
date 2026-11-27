@@ -6,7 +6,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 
-namespace CodeGraph.CSharpAnalyzer.Analysis;
+namespace UnKnotCode.CSharpAnalyzer.Analysis;
 
 // Static runtime candidates, not a trace of what a particular execution calls.
 internal sealed class RuntimeConnections

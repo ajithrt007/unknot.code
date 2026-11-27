@@ -91,7 +91,7 @@ async function fixture(t, restoredId, preferences = []) {
   const requests = [];
   const activeProjects = [];
   const ui = { confirm: () => true, alert: () => {} };
-  const values = new Map([...(restoredId ? [["codegraph:lastSelected:p", restoredId]] : []), ...preferences]);
+  const values = new Map([...(restoredId ? [["unknotcode:lastSelected:p", restoredId]] : []), ...preferences]);
   const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
   const gitCalls = [];
   const backend = {
@@ -197,7 +197,7 @@ test("superseded requests cannot append breadcrumbs, recenter, or overwrite stor
   assert.equal(await pending, false);
   assert.deepEqual(f.trail(), ["A", "D"]);
   assert.equal(f.tab().focusRequest, latestFocus);
-  assert.equal(f.storage.getItem("codegraph:lastSelected:p"), "D");
+  assert.equal(f.storage.getItem("unknotcode:lastSelected:p"), "D");
 });
 
 test("source-read errors still commit valid graph navigation", async t => {
@@ -374,16 +374,16 @@ test("comparison targets survive closed tabs and new sessions without checking o
   const f = await fixture(t);
   const ref = "refs/remotes/origin/main";
   f.workspace().setTarget("p", ref); f.workspace();
-  assert.equal(f.storage.getItem("codegraph:comparisonTarget:p"), ref);
+  assert.equal(f.storage.getItem("unknotcode:comparisonTarget:p"), ref);
   f.workspace().closeTab("p"); f.workspace(); await f.open("p");
   assert.equal(f.tab().targetRef, ref); assert.equal(f.tab().view, "default");
-  const reopened = await fixture(t, undefined, [["codegraph:comparisonTarget:p", ref]]);
+  const reopened = await fixture(t, undefined, [["unknotcode:comparisonTarget:p", ref]]);
   assert.equal(reopened.tab().targetRef, ref); assert.equal(reopened.tab().git.branch, "main");
   assert.equal(reopened.gitCalls.length, 0);
   reopened.workspace().setView("p", "diff-branch"); reopened.workspace();
   assert.deepEqual(reopened.gitCalls.at(-1), ["diff", "p", { mode: "branch", target_ref: ref }]);
   reopened.workspace().setTarget("p", ""); reopened.workspace();
-  assert.equal(reopened.storage.getItem("codegraph:comparisonTarget:p"), null);
+  assert.equal(reopened.storage.getItem("unknotcode:comparisonTarget:p"), null);
 });
 
 test("a newer comparison target rejects an in-flight code comparison without publishing historical text", async t => {

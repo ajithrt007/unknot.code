@@ -65,7 +65,7 @@ test("OrderSystem streams nine nodes/seven edges; one process handles repeated r
   assert.equal(second.nodes.length, 9); assert.equal(second.edges.length, 7);
 });
 test("method metadata separates names from complex parameters and top-level entry points", { timeout: 90000 }, async t => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-method-metadata-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-method-metadata-"));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));
   await fs.writeFile(path.join(temp, "NuGet.Config"), '<configuration><packageSources><clear /></packageSources></configuration>');
   await fs.writeFile(path.join(temp, "Test.csproj"), '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><Nullable>enable</Nullable></PropertyGroup></Project>');
@@ -88,13 +88,13 @@ static class Service {
   assert.ok(methods.some(method => method.signature.includes("values") && method.signature.includes("label")));
 });
 test("solution-wide references, first TFM, duplicate signatures, incremental dependent scopes", { timeout: 90000 }, async t => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-multi-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-multi-"));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));
   const root = path.join(temp, "root");
   await fs.cp(path.join(repo, "examples/MultiProject"), root, { recursive: true, filter: source => !/[\\/](bin|obj)([\\/]|$)/.test(source) });
   const client = await worker(t);
   const initial = indexed(await client.index(root));
-  assert.equal(initial.nodes.length, 5);
+  assert.equal(initial.nodes.length, 6);
   const duplicates = initial.nodes.filter(node => node.fully_qualified_name === "Same.Duplicate.Ping()");
   assert.equal(duplicates.length, 2); assert.notEqual(duplicates[0].id, duplicates[1].id);
   const run = initial.nodes.find(node => node.name === "Run"), get = initial.nodes.find(node => node.name === "Get");
@@ -129,10 +129,10 @@ Global
 EndGlobal
 `);
   const solutionIndex = indexed(await client.index(solution));
-  assert.equal(solutionIndex.nodes.length, 4);
+  assert.equal(solutionIndex.nodes.length, 5);
   assert.equal(solutionIndex.start.all_scopes.length, 2);
   const directoryIndex = indexed(await client.index(root));
-  assert.equal(directoryIndex.nodes.length, 4); // Top-level solution wins over C.
+  assert.equal(directoryIndex.nodes.length, 5); // Top-level solution wins over C.
 });
 function restoreReasons(events) {
   return events.filter(event => event.type === "progress" && event.stage === "restore"
@@ -141,7 +141,7 @@ function restoreReasons(events) {
 test("clean full and incremental indexes restore once; prepared projects skip restore", { timeout: 90000 }, async t => {
   for (const framework of ["net8.0", "net10.0"]) {
     await t.test(framework, async t => {
-      const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-restore-"));
+      const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-restore-"));
       t.after(() => fs.rm(temp, { recursive: true, force: true }));
       await fs.writeFile(path.join(temp, "NuGet.Config"), '<configuration><packageSources><clear /></packageSources></configuration>');
       await fs.writeFile(path.join(temp, "Test.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>${framework}</TargetFramework></PropertyGroup></Project>`);
@@ -169,7 +169,7 @@ test("clean full and incremental indexes restore once; prepared projects skip re
   }
 });
 test("restore classification handles warnings and bounds persistent dependency failures", { timeout: 90000 }, async t => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-restore-codes-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-restore-codes-"));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));
   await fs.writeFile(path.join(temp, "NuGet.Config"), '<configuration><packageSources><clear /></packageSources></configuration>');
   const project = path.join(temp, "Test.csproj");
@@ -194,7 +194,7 @@ test("restore classification handles warnings and bounds persistent dependency f
   }
 });
 test("changed target and custom restore-assets path are respected", { timeout: 90000 }, async t => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-custom-assets-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-custom-assets-"));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));
   await fs.writeFile(path.join(temp, "NuGet.Config"), '<configuration><packageSources><clear /></packageSources></configuration>');
   await fs.writeFile(path.join(temp, "Directory.Build.props"), '<Project><PropertyGroup><BaseIntermediateOutputPath>custom-obj/</BaseIntermediateOutputPath></PropertyGroup></Project>');
@@ -218,10 +218,10 @@ test("changed target and custom restore-assets path are respected", { timeout: 9
   assert.equal(restoreReasons(unsupported).length, 0);
 });
 test("restore failure is bounded and publishes no partial graph", { timeout: 90000 }, async t => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-restore-fail-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-restore-fail-"));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));
   await fs.writeFile(path.join(temp, "NuGet.Config"), '<configuration><packageSources><clear /></packageSources></configuration>');
-  await fs.writeFile(path.join(temp, "Test.csproj"), '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="CodeGraph.Nonexistent.Package" Version="1.0.0" /></ItemGroup></Project>');
+  await fs.writeFile(path.join(temp, "Test.csproj"), '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="UnKnotCode.Nonexistent.Package" Version="1.0.0" /></ItemGroup></Project>');
   const client = await worker(t);
   const events = await client.index(temp);
   assert.equal(events.at(-1).code, "index_failed");
@@ -232,7 +232,7 @@ test("restore failure is bounded and publishes no partial graph", { timeout: 900
 });
 test("net8 worker runs framework-dependent on an installed SDK", { timeout: 90000 }, async t => {
   const client = await worker(t, "net8.0");
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-net8-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-net8-"));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));
   await fs.writeFile(path.join(temp, "Test.csproj"), '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>');
   await fs.writeFile(path.join(temp, "Test.cs"), 'public static class Test { public static int A() => B(); public static int B() => 1; }');
@@ -243,7 +243,7 @@ test("SDK 10 worker restores projects pinned to SDK 8/9 without leaking its MSBu
   const installed = execFileSync("dotnet", ["--list-sdks"], { encoding: "utf8" });
   const majors = [8, 9].filter(major => new RegExp(`^${major}\\.`, "m").test(installed));
   if (!majors.length) { t.skip("Install SDK 8 or 9 to exercise mixed-SDK restores"); return; }
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-pinned-sdk-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-pinned-sdk-"));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));
   const client = await worker(t);
   assert.match(client.ready.sdk, /^10\./);
@@ -264,7 +264,7 @@ test("SDK 10 worker restores projects pinned to SDK 8/9 without leaking its MSBu
   }
 });
 test("startup, DI implementations and MediatR dispatch connect across project scopes", { timeout: 90000 }, async t => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-dispatch-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-dispatch-"));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));
   for (const name of ["Contracts", "Implementation", "Host"]) await fs.mkdir(path.join(temp, name));
   const properties = '<PropertyGroup><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><NuGetAudit>false</NuGetAudit></PropertyGroup>';
@@ -354,7 +354,7 @@ public static class Routes {
 });
 test("cancel interrupts work; subsequent requests remain usable; discovery prefers a nested solution", { timeout: 90000 }, async t => {
   const client = await worker(t);
-  const cleanRoot = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-cancel-restore-"));
+  const cleanRoot = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-cancel-restore-"));
   t.after(() => fs.rm(cleanRoot, { recursive: true, force: true }));
   await fs.cp(path.join(repo, "examples/OrderSystem"), cleanRoot, { recursive: true, filter: source => !/[\\/](bin|obj)([\\/]|$)/.test(source) });
   let cancelled = false;
@@ -363,7 +363,7 @@ test("cancel interrupts work; subsequent requests remain usable; discovery prefe
   });
   assert.equal(events.at(-1).code, "cancelled");
   assert.equal(indexed(await client.index(path.join(repo, "examples/OrderSystem"))).nodes.length, 9);
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-ambiguous-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-ambiguous-"));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));
   for (const dir of ["bin", "obj", "solutions"]) await fs.mkdir(path.join(temp, dir));
   for (const dir of ["bin", "obj"]) {
@@ -384,7 +384,7 @@ EndGlobal
 
 for (const framework of ["net8.0", "net10.0"]) {
   test(`semantic colors and exact source references (${framework})`, { timeout: 90000 }, async t => {
-    const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-semantics-"));
+    const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-semantics-"));
     t.after(() => fs.rm(temp, { recursive: true, force: true }));
     await fs.writeFile(path.join(temp, "NuGet.Config"), '<configuration><packageSources><clear /></packageSources></configuration>');
     await fs.writeFile(path.join(temp, "Test.csproj"), `<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>${framework}</TargetFramework><Nullable>enable</Nullable></PropertyGroup></Project>`);

@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace CodeGraph.CSharpAnalyzer.Models;
+namespace UnKnotCode.CSharpAnalyzer.Models;
 
 [JsonConverter(typeof(RequestTypeJsonConverter))]
 internal enum RequestType

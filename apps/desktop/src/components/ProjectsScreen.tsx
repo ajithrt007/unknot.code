@@ -78,13 +78,13 @@ export function ProjectsScreen({
     <section className="projects-screen">
       <form className="project-add" onSubmit={submit}>
         <h1>Open a project</h1>
-        <p>Enter a .sln, .csproj, or project-folder path.</p>
+        <p>Enter a .sln, .csproj, .py, or project-folder path.</p>
         <input
           autoFocus
           value={path}
           disabled={opening}
           onChange={(event) => setPath(event.target.value)}
-          placeholder="/path/to/YourSolution.sln"
+          placeholder="/path/to/your/project"
         />
         <button disabled={!path.trim() || opening}>
           {opening ? "Opening…" : "Open project"}

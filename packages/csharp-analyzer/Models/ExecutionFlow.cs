@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace CodeGraph.CSharpAnalyzer.Models;
+namespace UnKnotCode.CSharpAnalyzer.Models;
 
 internal sealed class ExecutionFlow
 {

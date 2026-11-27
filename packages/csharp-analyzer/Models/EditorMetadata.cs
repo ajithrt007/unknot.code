@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace CodeGraph.CSharpAnalyzer.Models;
+namespace UnKnotCode.CSharpAnalyzer.Models;
 
 // File coordinates are one-based UTF-16 positions, with exclusive ends.
 internal record EditorRange(int start_line, int start_column, int end_line, int end_column);

@@ -131,7 +131,7 @@ export class GitDiffService {
             const input = path.join(directory, path.relative(context.root, s.input));
             const exists = await fs.stat(input).then(() => true, () => false);
             if (exists) await this.scheduler.baseline({ version: 1, type: "index", request_id: id, project_id: project,
-              root_path: input, full_index: true, changed_paths: [], change_seq: generation }, async event => {
+              root_path: input, interpreter_root: s.input, full_index: true, changed_paths: [], change_seq: generation }, async event => {
               if (!current()) throw new Error("Comparison cancelled.");
               if (event.type === "progress" && event.stage === "load") warnings.clear();
               if (event.type === "warning") {

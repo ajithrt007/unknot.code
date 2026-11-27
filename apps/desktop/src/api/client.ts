@@ -42,13 +42,13 @@ async function invoke<T>(channel: string, args?: unknown): Promise<T> {
 }
 
 export const backend = {
-  getGitContext: (projectId: string) => invoke<GitContext | null>("codegraph:git-context", { project_id: projectId }),
-  checkoutBranch: (projectId: string, ref: string) => invoke<void>("codegraph:checkout-branch", { project_id: projectId, ref }),
-  setDiff: (projectId: string, request: DiffRequest | null) => invoke<void>("codegraph:set-diff", { project_id: projectId, request }),
-  getDiffGraph: (projectId: string, comparison: string, selected?: string | null) => invoke<DiffGraph>("codegraph:diff-graph", { project_id: projectId, comparison_id: comparison, selected_id: selected }),
-  getMethodDiffSource: (projectId: string, comparison: string, id: string) => invoke<MethodDiffSource>("codegraph:method-diff-source", { project_id: projectId, comparison_id: comparison, id }),
-  getBaselineSource: (projectId: string, comparison: string, id: string) => invoke<MethodSource>("codegraph:baseline-source", { project_id: projectId, comparison_id: comparison, id }),
-  pollGit: () => invoke<void>("codegraph:poll-git"),
+  getGitContext: (projectId: string) => invoke<GitContext | null>("unknotcode:git-context", { project_id: projectId }),
+  checkoutBranch: (projectId: string, ref: string) => invoke<void>("unknotcode:checkout-branch", { project_id: projectId, ref }),
+  setDiff: (projectId: string, request: DiffRequest | null) => invoke<void>("unknotcode:set-diff", { project_id: projectId, request }),
+  getDiffGraph: (projectId: string, comparison: string, selected?: string | null) => invoke<DiffGraph>("unknotcode:diff-graph", { project_id: projectId, comparison_id: comparison, selected_id: selected }),
+  getMethodDiffSource: (projectId: string, comparison: string, id: string) => invoke<MethodDiffSource>("unknotcode:method-diff-source", { project_id: projectId, comparison_id: comparison, id }),
+  getBaselineSource: (projectId: string, comparison: string, id: string) => invoke<MethodSource>("unknotcode:baseline-source", { project_id: projectId, comparison_id: comparison, id }),
+  pollGit: () => invoke<void>("unknotcode:poll-git"),
   onRepositoryStatus: (listener: (status: RepositoryStatus) => void) => window.electronAPI.on("repository-status", p => listener(p as RepositoryStatus)),
   onDiffStatus: (listener: (status: DiffStatus) => void) => window.electronAPI.on("diff-status", p => listener(p as DiffStatus)),
   getAISetupState: () => invoke<AISetupState>("unknot-code:get-ai-setup-state"),
@@ -71,46 +71,46 @@ export const backend = {
   explainSelection: (request: SelectionExplanationRequest) => invoke<ExplanationResult>("unknot-code:explain-selection", request),
   cancelExplanation: (requestId: string) => invoke<void>("unknot-code:cancel-explanation", { request_id: requestId }),
   listProjects: () =>
-    invoke<ProjectSummary[]>("codegraph:list-projects"),
+    invoke<ProjectSummary[]>("unknotcode:list-projects"),
   openProject: (path: string) =>
-    invoke<LoadedGraph>("codegraph:open-project", { path }),
+    invoke<LoadedGraph>("unknotcode:open-project", { path }),
   loadProject: (projectId: string) =>
-    invoke<LoadedGraph>("codegraph:load-project", { project_id: projectId }),
+    invoke<LoadedGraph>("unknotcode:load-project", { project_id: projectId }),
   refreshProject: (projectId: string) =>
-    invoke<LoadedGraph>("codegraph:refresh-project", {
+    invoke<LoadedGraph>("unknotcode:refresh-project", {
       project_id: projectId,
     }),
   closeProject: (projectId: string) =>
-    invoke<void>("codegraph:close-project", { project_id: projectId }),
+    invoke<void>("unknotcode:close-project", { project_id: projectId }),
   deleteProject: (projectId: string) =>
-    invoke<void>("codegraph:delete-project", { project_id: projectId }),
+    invoke<void>("unknotcode:delete-project", { project_id: projectId }),
   getFocusGraph: (projectId: string, id: string) =>
-    invoke<MethodGraph>("codegraph:get-focus-graph", {
+    invoke<MethodGraph>("unknotcode:get-focus-graph", {
       project_id: projectId,
       id,
     }),
-  getRoots: (projectId: string) => invoke<LoadedGraph>("codegraph:get-root-methods", { project_id: projectId }),
-  listClasses: (projectId: string) => invoke<{ id: string; name: string; count: number }[]>("codegraph:list-classes", { project_id: projectId }),
-  listClassMethods: (projectId: string, id: string) => invoke<MethodNode[]>("codegraph:list-class-methods", { project_id: projectId, id }),
-  searchSymbols: (projectId: string, query: string) => invoke<MethodNode[]>("codegraph:search-symbols", { project_id: projectId, query }),
-  completeMethodName: (projectId: string, prefix: string) => invoke<MethodNode[]>("codegraph:complete-method-name", { project_id: projectId, prefix }),
-  setActiveProject: (projectId: string | null) => invoke<void>("codegraph:set-active-project", { project_id: projectId }),
+  getRoots: (projectId: string) => invoke<LoadedGraph>("unknotcode:get-root-methods", { project_id: projectId }),
+  listClasses: (projectId: string) => invoke<{ id: string; name: string; count: number }[]>("unknotcode:list-classes", { project_id: projectId }),
+  listClassMethods: (projectId: string, id: string) => invoke<MethodNode[]>("unknotcode:list-class-methods", { project_id: projectId, id }),
+  searchSymbols: (projectId: string, query: string) => invoke<MethodNode[]>("unknotcode:search-symbols", { project_id: projectId, query }),
+  completeMethodName: (projectId: string, prefix: string) => invoke<MethodNode[]>("unknotcode:complete-method-name", { project_id: projectId, prefix }),
+  setActiveProject: (projectId: string | null) => invoke<void>("unknotcode:set-active-project", { project_id: projectId }),
   getMethodSource: (projectId: string, id: string) =>
-    invoke<MethodSource>("codegraph:get-method-source", {
+    invoke<MethodSource>("unknotcode:get-method-source", {
       project_id: projectId,
       id,
     }),
   getMethodFlow: (projectId: string, id: string, revision: string) =>
-    invoke<MethodFlow>("codegraph:get-method-flow", { project_id: projectId, id, revision }),
+    invoke<MethodFlow>("unknotcode:get-method-flow", { project_id: projectId, id, revision }),
   saveMethodSource: (projectId: string, id: string, code: string, version: string) =>
-    invoke<MethodSource>("codegraph:save-method-source", {
+    invoke<MethodSource>("unknotcode:save-method-source", {
       project_id: projectId,
       id,
       code,
       version,
     }),
   searchMethods: (projectId: string, query: string) =>
-    invoke<SearchMatch[]>("codegraph:search-methods", {
+    invoke<SearchMatch[]>("unknotcode:search-methods", {
       project_id: projectId,
       query,
     }),

@@ -6,9 +6,9 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
-using CodeGraph.CSharpAnalyzer.Models;
+using UnKnotCode.CSharpAnalyzer.Models;
 
-namespace CodeGraph.CSharpAnalyzer.Analysis;
+namespace UnKnotCode.CSharpAnalyzer.Analysis;
 
 // CFG owns evaluation order. Syntax supplies source text, never inferred control edges.
 internal static class ExecutionFlowBuilder

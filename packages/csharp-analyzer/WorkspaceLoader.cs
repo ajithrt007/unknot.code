@@ -11,10 +11,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.MSBuild;
-using CodeGraph.CSharpAnalyzer.Analysis;
-using CodeGraph.CSharpAnalyzer.Models;
+using UnKnotCode.CSharpAnalyzer.Analysis;
+using UnKnotCode.CSharpAnalyzer.Models;
 
-namespace CodeGraph.CSharpAnalyzer;
+namespace UnKnotCode.CSharpAnalyzer;
 
 internal static class WorkspaceLoader
 {

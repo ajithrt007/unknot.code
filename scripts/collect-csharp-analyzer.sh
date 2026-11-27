@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Stage both framework-dependent workers for the current platform into
+# Stage framework-dependent workers for the current platform into
 # the Electron app so it ships inside the installer (`extraResources` in
 # `electron-builder.json` picks up `apps/desktop/resources/`).
 #
@@ -29,7 +29,7 @@ esac
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dest_dir="$repo_root/apps/desktop/resources/csharp-analyzer"
 
-for framework in net8.0 net10.0; do
+for framework in net8.0 net10.0 net11.0; do
   publish_dir="$repo_root/packages/csharp-analyzer/bin/Release/$framework/$rid/publish"
   if [[ ! -d "$publish_dir" ]]; then
     echo "Worker missing at $publish_dir; run ./scripts/build-csharp-analyzer.sh $rid" >&2
@@ -40,7 +40,7 @@ done
 rm -rf "$dest_dir"
 mkdir -p "$dest_dir"
 # Trailing `/.` copies contents (including dotfiles) and preserves exec bits.
-for framework in net8.0 net10.0; do
+for framework in net8.0 net10.0 net11.0; do
   mkdir -p "$dest_dir/$framework"
   cp -R "$repo_root/packages/csharp-analyzer/bin/Release/$framework/$rid/publish/." "$dest_dir/$framework/"
 done

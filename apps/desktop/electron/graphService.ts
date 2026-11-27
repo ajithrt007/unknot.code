@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { GitDiffService } from "./gitDiffService";
 import type { DiffRequest, DiffStatus, RepositoryStatus } from "./types";
 import { DatabaseService } from "./databaseService";
-import { RoslynWorker } from "./bridge";
+import { AnalyzerWorkers, languages } from "./analyzers";
 import { IndexScheduler, type IndexStatus } from "./indexScheduler";
 import { ExplanationError, selectionText, type ExplanationContext } from "./explanationContext";
 import type { ExplanationRequest, SelectionExplanationRequest, LoadedGraph, LoadProgress, MethodSource } from "./types";
@@ -28,7 +28,7 @@ export class GraphService {
   async init(userDataDir: string, resourceDirs: string[]): Promise<void> {
     this.database = new DatabaseService(userDataDir);
     await this.database.ready;
-    this.scheduler = new IndexScheduler(this.database, new RoslynWorker(resourceDirs));
+    this.scheduler = new IndexScheduler(this.database, new AnalyzerWorkers(resourceDirs));
     this.gitDiff = new GitDiffService(this.database, this.scheduler, {
       block: (ids, blocked) => { for (const id of ids) { if (blocked) this.blocked.add(id); else this.blocked.delete(id); } },
       drain: async () => { await Promise.all([...this.pendingFileWrites.values()]); },
@@ -61,6 +61,8 @@ export class GraphService {
   listProjects() { return this.database.registry("list"); }
   async openProject(input: string, progress: (progress: LoadProgress) => void): Promise<LoadedGraph> {
     const canonical = await fs.realpath(input);
+    const found = await languages(canonical);
+    if (!found.python && !found.csharp) throw new Error("No Python files or C# projects found.");
     const project = await this.database.registry("upsert", canonical);
     return this.loadProject(project.id, progress);
   }
@@ -178,7 +180,7 @@ export class GraphService {
       this.requireOpen(request.project_id);
       const selection = "selection" in request ? request.selection : undefined;
       if ("selection" in request && (!selection || typeof selection !== "object")) throw stale();
-      return { graph, method: source.code, file, selection,
+      return { graph, method: source.code, file, selection, language: method.file_path.toLowerCase().endsWith(".py") ? "python" : "csharp",
         selected_text: selection ? selectionText(file, selection, method.location.start_line, method.location.end_line) : undefined };
     } catch (error) {
       if (error instanceof ExplanationError) throw error;
@@ -221,12 +223,12 @@ export class GraphService {
     const root = stat.isDirectory() ? input : path.dirname(input);
     const paths = [root, ...this.ancestorConfigPaths(root)];
     const watcher = chokidar.watch(paths, {
-      ignoreInitial: true, ignored: /(^|[/\\])(\.git|bin|obj|node_modules)([/\\]|$)/,
+      ignoreInitial: true, ignored: /(^|[/\\])(\.git|bin|obj|node_modules|\.venv|venv|env|__pycache__|build|dist|\.tox|\.mypy_cache|\.pytest_cache|site-packages)([/\\]|$)/,
       awaitWriteFinish: { stabilityThreshold: 200, pollInterval: 100 },
     });
     const changed = (event: string, file: string) => {
       const basename = path.basename(file).toLowerCase();
-      const relevant = /\.(cs|csproj|sln|props|targets)$/.test(basename) || ["global.json", "nuget.config", "packages.lock.json"].includes(basename);
+      const relevant = /\.(py|cs|csproj|sln|props|targets)$/.test(basename) || ["global.json", "nuget.config", "packages.lock.json", "pyproject.toml", "setup.cfg", "setup.py", "requirements.txt"].includes(basename);
       if (!relevant) return;
       this.scheduler.enqueue(id, path.resolve(file), event !== "change" || !basename.endsWith(".cs"));
     };

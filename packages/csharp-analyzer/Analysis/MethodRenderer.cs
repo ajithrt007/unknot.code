@@ -1,8 +1,8 @@
 using System.Linq;
 using Microsoft.CodeAnalysis;
-using CodeGraph.CSharpAnalyzer.Models;
+using UnKnotCode.CSharpAnalyzer.Models;
 
-namespace CodeGraph.CSharpAnalyzer.Analysis;
+namespace UnKnotCode.CSharpAnalyzer.Analysis;
 
 /// <summary>
 /// Renders symbols and declaration locations. Indexer supplies the scoped id.

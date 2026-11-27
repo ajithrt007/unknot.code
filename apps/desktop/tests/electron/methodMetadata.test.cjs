@@ -12,6 +12,18 @@ function method(id, name, args, kind = "method") {
     source_text: "// indexed source" };
 }
 
+test("existing database remains available after the rename", t => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "unknotcode-legacy-db-"));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const original = new ProjectStore(temp, { dbFileName: "codegraph.db" });
+  const project = original.upsert("/test/persisted");
+  original.close();
+  const reopened = new ProjectStore(temp);
+  try { assert.equal(reopened.byId(project.id).path, project.path); }
+  finally { reopened.close(); }
+  assert.equal(fs.existsSync(path.join(temp, "unknotcode.db")), false);
+});
+
 test("storage returns independent method names and arguments through every node query", t => {
   const registry = new ProjectStore(os.tmpdir(), { dbFileName: ":memory:" });
   t.after(() => registry.close());
@@ -34,7 +46,7 @@ test("storage returns independent method names and arguments through every node 
 });
 
 test("migration backfills existing nodes, overloads, tuple parameters, and top-level entries", t => {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "codegraph-method-migration-"));
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "unknotcode-method-migration-"));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const current = path.join(__dirname, "../../electron/db/migrations");
   const legacy = path.join(temp, "legacy-migrations");
@@ -78,7 +90,7 @@ test("migration backfills existing nodes, overloads, tuple parameters, and top-l
 });
 
 test("a failed migration rolls back all pending schema changes and leaves existing data intact", t => {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "codegraph-migration-rollback-"));
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "unknotcode-migration-rollback-"));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
   const current = path.join(__dirname, "../../electron/db/migrations");
   const broken = path.join(temp, "broken-migrations");

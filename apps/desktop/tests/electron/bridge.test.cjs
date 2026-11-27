@@ -3,9 +3,19 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const { RoslynWorker, WorkerCrashError } = require("../../dist-electron/bridge.js");
+const { RoslynWorker, WorkerCrashError, frameworkForSdk, selectNet11Runtime } = require("../../dist-electron/bridge.js");
+test("SDK selection uses an explicitly supported worker", () => {
+  for (const [version, framework] of [[7, null], [8, "net8.0"], [9, "net8.0"], [10, "net10.0"], [11, "net11.0"], [12, null]])
+    assert.equal(frameworkForSdk(version), framework);
+});
+test("SDK 11 runtime selection accepts preview-only installations and prefers a release", () => {
+  const preview = "Microsoft.NETCore.App 11.0.0-rc.3 [C:\\dotnet\\shared]";
+  assert.equal(selectNet11Runtime(preview), "11.0.0-rc.3");
+  assert.equal(selectNet11Runtime(`${preview}\nMicrosoft.NETCore.App 11.0.0 [C:\\dotnet\\shared]`), "11.0.0");
+  assert.equal(selectNet11Runtime("Microsoft.AspNetCore.App 11.0.0 [x]\nMicrosoft.NETCore.App 10.0.0 [x]"), undefined);
+});
 test("NDJSON client waits for batch handlers, recovers from child crash and closes", { timeout: 30000 }, async t => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-protocol-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-protocol-"));
   const script = path.join(temp, "worker.cjs");
   await fs.writeFile(script, `const input = require("node:readline").createInterface({input:process.stdin});
 const send = x => process.stdout.write(JSON.stringify({version:1,...x})+"\\n");
@@ -20,12 +30,9 @@ input.on("line",line=>{
   send({...base,type:"index_complete",change_seq:r.change_seq,nodes:0,edges:0});
 });
 `);
-  const previous = process.env.CODEGRAPH_CSHARP_ANALYZER;
-  process.env.CODEGRAPH_CSHARP_ANALYZER = script;
-  const client = new RoslynWorker([]);
+  const client = new RoslynWorker([], () => script);
   t.after(async () => {
     await client.close();
-    if (previous === undefined) delete process.env.CODEGRAPH_CSHARP_ANALYZER; else process.env.CODEGRAPH_CSHARP_ANALYZER = previous;
     await fs.rm(temp, { recursive: true, force: true });
   });
   const request = { version:1,type:"index",request_id:"a",project_id:"test",root_path:"okay",full_index:true,changed_paths:[],change_seq:1 };

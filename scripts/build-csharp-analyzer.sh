@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# Publish framework-dependent net8/net10 workers for one OS.
+# Publish framework-dependent net8/net10/net11 workers for one OS.
 # End users need an installed .NET SDK; no SDK/MSBuild/runtime is bundled.
-# Building both variants requires the .NET 10 SDK.
+# Building all variants requires the .NET 11 SDK.
 #
 # Usage:
 #   ./scripts/build-csharp-analyzer.sh <rid>
@@ -13,7 +13,7 @@
 #   ./scripts/build-csharp-analyzer.sh osx-arm64
 #
 # The bundle is written to
-#   packages/csharp-analyzer/bin/Release/{net8.0,net10.0}/<rid>/publish/
+#   packages/csharp-analyzer/bin/Release/{net8.0,net10.0,net11.0}/<rid>/publish/
 set -euo pipefail
 
 rid="${1:-}"
@@ -33,14 +33,14 @@ helper_csproj="$repo_root/packages/csharp-analyzer/CSharpAnalyzer.csproj"
 echo "Publishing framework-dependent CSharpAnalyzer workers ($rid)..."
 publish_temp="$(mktemp -d)"
 trap 'rm -rf "$publish_temp"' EXIT
-for framework in net8.0 net10.0; do
+for framework in net8.0 net10.0 net11.0; do
   echo "==> Publishing CSharpAnalyzer $framework ($rid)..."
   # Publish fresh: reusing an old self-contained directory can leave runtime DLLs.
-  dotnet publish "$helper_csproj" -c Release -f "$framework" -r "$rid" --self-contained false --disable-build-servers -o "$publish_temp/$framework" -v minimal
+  dotnet publish "$helper_csproj" -c Release -f "$framework" -r "$rid" -p:RuntimeIdentifiers= --self-contained false --disable-build-servers -o "$publish_temp/$framework" -v minimal
   publish_dir="$repo_root/packages/csharp-analyzer/bin/Release/$framework/$rid/publish"
   rm -rf "$publish_dir"
   mkdir -p "$(dirname "$publish_dir")"
   mv "$publish_temp/$framework" "$publish_dir"
 done
 
-echo "Done. Workers are in packages/csharp-analyzer/bin/Release/{net8.0,net10.0}/$rid/publish/"
+echo "Done. Workers are in packages/csharp-analyzer/bin/Release/{net8.0,net10.0,net11.0}/$rid/publish/"

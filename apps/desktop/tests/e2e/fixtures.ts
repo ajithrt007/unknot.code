@@ -25,8 +25,6 @@ export class Desktop {
     env.GIT_CONFIG_NOSYSTEM = "1";
     env.GIT_CONFIG_GLOBAL = path.join(this.profile, "empty-git-config");
     delete env.ELECTRON_RUN_AS_NODE;
-    delete env.CODEGRAPH_CSHARP_ANALYZER;
-    delete env.CODEGRAPH_ROSLYN_BRIDGE;
     delete env.UNKNOT_CODE_UPDATE_TOKEN;
     env.UNKNOT_E2E_DESKTOP = desktopPath;
     env.UNKNOT_E2E_PROFILE = this.profile;

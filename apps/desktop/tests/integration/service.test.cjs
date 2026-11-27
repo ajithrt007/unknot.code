@@ -8,18 +8,18 @@ const repo = path.resolve(__dirname, "../../../..");
 const tick = () => new Promise(resolve => setTimeout(resolve, 25));
 async function until(predicate) { for (let i = 0; i < 1200; i++) { if (await predicate()) return; await tick(); } throw new Error("Timed out waiting for index"); }
 test("SQLite thread, cached reopening, background/inactive watching, safe source saves", { timeout: 90000 }, async t => {
-  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "codegraph-service-"));
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-service-"));
   const root = path.join(temp, "OrderSystem");
   await fs.cp(path.join(repo, "examples/OrderSystem"), root, { recursive: true, filter: source => !/[\\/](bin|obj)([\\/]|$)/.test(source) });
-  const override = process.env.CODEGRAPH_CSHARP_ANALYZER;
-  process.env.CODEGRAPH_CSHARP_ANALYZER = path.join(repo, "packages/csharp-analyzer/bin/Debug/net10.0", process.platform === "win32" ? "CSharpAnalyzer.exe" : "CSharpAnalyzer");
   const service = new GraphService(); let disposed = false;
   t.after(async () => {
     if (!disposed) await service.dispose();
-    if (override === undefined) delete process.env.CODEGRAPH_CSHARP_ANALYZER; else process.env.CODEGRAPH_CSHARP_ANALYZER = override;
     await fs.rm(temp, { recursive: true, force: true });
   });
-  await service.init(path.join(temp, "data"), []);
+  const resources = path.join(temp, "resources");
+  for (const framework of ["net8.0", "net10.0", "net11.0"])
+    await fs.cp(path.join(repo, "packages/csharp-analyzer/bin/Debug", framework), path.join(resources, "csharp-analyzer", framework), { recursive: true });
+  await service.init(path.join(temp, "data"), [resources]);
   const clearCalls = [];
   const databaseGraph = service.database.graph.bind(service.database);
   service.database.graph = (method, ...args) => {

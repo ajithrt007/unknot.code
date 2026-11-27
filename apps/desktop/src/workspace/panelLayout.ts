@@ -6,7 +6,7 @@ export interface PanelLayout {
 }
 
 export type Panel = "explorer" | "editor";
-export const layoutStorageKey = "codegraph:layout:v1";
+export const layoutStorageKey = "unknotcode:layout:v1";
 export const defaultPanelLayout: PanelLayout = {
   explorerOpen: true,
   editorOpen: true,
@@ -21,7 +21,7 @@ type LayoutStorage = Pick<Storage, "getItem" | "setItem">;
 
 export function readPanelLayout(storage: LayoutStorage): PanelLayout {
   try {
-    const value: unknown = JSON.parse(storage.getItem(layoutStorageKey) ?? "null");
+    const value: unknown = JSON.parse(storage.getItem(layoutStorageKey) ?? storage.getItem("codegraph:layout:v1") ?? "null");
     if (!value || typeof value !== "object") return { ...defaultPanelLayout };
     const saved = value as Record<string, unknown>;
     const width = (panel: Panel): number => {

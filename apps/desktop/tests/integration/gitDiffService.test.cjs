@@ -19,11 +19,12 @@ test("real Roslyn baselines cache, refresh, retain removed source, and survive c
   await git(root, ["branch", "feature"]);
   await fs.writeFile(path.join(root, ".gitignore"), "bin/\nobj/\nIgnored.cs\n");
   await git(root, ["add", ".gitignore"]); await git(root, ["commit", "-m", "ignore"]);
-  const previous = process.env.CODEGRAPH_CSHARP_ANALYZER;
-  process.env.CODEGRAPH_CSHARP_ANALYZER = path.join(repo, "packages/csharp-analyzer/bin/Debug/net10.0", process.platform === "win32" ? "CSharpAnalyzer.exe" : "CSharpAnalyzer");
   const service = new GraphService();
-  t.after(async () => { await service.dispose(); if (previous === undefined) delete process.env.CODEGRAPH_CSHARP_ANALYZER; else process.env.CODEGRAPH_CSHARP_ANALYZER = previous; await fs.rm(directory, { recursive: true, force: true }); });
-  await service.init(path.join(directory, "data"), []);
+  t.after(async () => { await service.dispose(); await fs.rm(directory, { recursive: true, force: true }); });
+  const resources = path.join(directory, "resources");
+  for (const framework of ["net8.0", "net10.0", "net11.0"])
+    await fs.cp(path.join(repo, "packages/csharp-analyzer/bin/Debug", framework), path.join(resources, "csharp-analyzer", framework), { recursive: true });
+  await service.init(path.join(directory, "data"), [resources]);
   const statuses = []; const repositories = [];
   service.onDiffStatus = status => statuses.push(status);
   service.onRepositoryStatus = status => repositories.push(status);

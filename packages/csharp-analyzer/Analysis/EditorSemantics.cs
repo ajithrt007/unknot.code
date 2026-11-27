@@ -4,9 +4,9 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
-using CodeGraph.CSharpAnalyzer.Models;
+using UnKnotCode.CSharpAnalyzer.Models;
 
-namespace CodeGraph.CSharpAnalyzer.Analysis;
+namespace UnKnotCode.CSharpAnalyzer.Analysis;
 
 internal static class EditorSemantics
 {

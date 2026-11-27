@@ -13,6 +13,10 @@
 #   --build             Package a distributable (`electron-builder`) instead of
 #                       launching dev (`vite` + `electron --dev`).
 #   --check-only        Build everything but do not launch the app.
+#
+# Python analysis uses Python 3.10+. Project .venv/venv takes precedence;
+# set UNKNOT_CODE_PYTHON to use a specific executable. uv-managed Python is
+# detected automatically without downloading or installing anything.
 #   -h, --help          Show this help.
 #
 # Output is also saved to logs/run-local/<timestamp>-<pid>.log (gitignored).
@@ -28,6 +32,7 @@
 #
 # After the app opens, analyze `examples/OrderSystem` (a directory, .csproj,
 # or .sln path) to see the sample call graph. Expected: 9 methods, 7 edges.
+# For Python, open `examples/PythonOrderSystem`.
 # Honor the Bash requirement even when invoked as `sh scripts/run-local.sh`.
 if [ -z "${BASH_VERSION:-}" ]; then
   exec bash "$0" "$@"
@@ -144,7 +149,37 @@ need() {
 }
 
 need bun   "install Bun via https://bun.sh"
-need dotnet "install the .NET SDK (10 to build both workers; 8+ to analyze supported projects)"
+need dotnet "install the .NET SDK (11 to build all workers; 8–11 to analyze supported projects)"
+
+# Python is optional for C# projects; report the interpreter available to the
+# app without overriding its project-specific virtual-environment selection.
+report_python() {
+  local candidate version uv_python uv_command
+  local -a candidates
+  if [[ -n "${UNKNOT_CODE_PYTHON:-}" ]]; then
+    candidates=("$UNKNOT_CODE_PYTHON")
+  else
+    candidates=(python3 python3.14 python3.13 python3.12 python3.11 python3.10 python)
+  fi
+  for candidate in "${candidates[@]}"; do
+    if version=$("$candidate" -I -c 'import sys; print("%d.%d.%d" % sys.version_info[:3]); sys.exit(sys.version_info < (3, 10))' 2>/dev/null); then
+      log INFO "Python analyzer: $candidate (Python $version); project virtual environments take precedence unless UNKNOT_CODE_PYTHON is set"
+      return
+    fi
+  done
+  if [[ -z "${UNKNOT_CODE_PYTHON:-}" ]]; then
+    uv_command=$(command -v uv 2>/dev/null || true)
+    if [[ -z "$uv_command" && -x "$HOME/.local/bin/uv" ]]; then uv_command="$HOME/.local/bin/uv"; fi
+    uv_python=""
+    if [[ -n "$uv_command" ]]; then uv_python=$("$uv_command" python find --no-cache --no-project --no-config --no-python-downloads --offline '>=3.10' 2>/dev/null || true); fi
+    if [[ -n "$uv_python" ]] && version=$("$uv_python" -I -c 'import sys; print("%d.%d.%d" % sys.version_info[:3]); sys.exit(sys.version_info < (3, 10))' 2>/dev/null); then
+      log INFO "Python analyzer: $uv_python (Python $version, managed by uv); project virtual environments take precedence"
+      return
+    fi
+  fi
+  log WARN "No usable Python 3.10+ found in the launch environment. Python projects need a project virtual environment, an installed interpreter, or UNKNOT_CODE_PYTHON."
+}
+report_python
 
 # PIDs of processes from THIS checkout matching a fixed-string pattern
 # (used to clean up stale dev servers from previous runs). Prints nothing
@@ -160,10 +195,11 @@ bridge_name="CSharpAnalyzer"
 if [[ "$RID" == win-* ]]; then bridge_name="CSharpAnalyzer.exe"; fi
 bundle_exe="$repo_root/packages/csharp-analyzer/bin/Release/net10.0/$RID/publish/$bridge_name"
 bundle_exe8="$repo_root/packages/csharp-analyzer/bin/Release/net8.0/$RID/publish/$bridge_name"
-run_step "Build and publish CSharpAnalyzer net8.0 + net10.0 ($RID)" \
+bundle_exe11="$repo_root/packages/csharp-analyzer/bin/Release/net11.0/$RID/publish/$bridge_name"
+run_step "Build and publish CSharpAnalyzer net8.0 + net10.0 + net11.0 ($RID)" \
   "$repo_root/scripts/build-csharp-analyzer.sh" "$RID"
-if [[ ! -x "$bundle_exe" || ! -x "$bundle_exe8" ]]; then
-  log ERROR "CSharpAnalyzer workers missing after publish: $bundle_exe or $bundle_exe8" >&2
+if [[ ! -x "$bundle_exe" || ! -x "$bundle_exe8" || ! -x "$bundle_exe11" ]]; then
+  log ERROR "A CSharpAnalyzer worker is missing after publish for $RID" >&2
   exit 1
 fi
 

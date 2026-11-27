@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 
-namespace CodeGraph.CSharpAnalyzer;
+namespace UnKnotCode.CSharpAnalyzer;
 
 internal static class Utils
 {

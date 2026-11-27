@@ -13,11 +13,13 @@ function SourceComparison({ methodId, comparison }: { methodId: string; comparis
     models?.original.dispose(); models?.modified.dispose();
     instance.current = null;
   }, []);
+  const python = (comparison.modified_path ?? comparison.original_path ?? "").toLowerCase().endsWith(".py");
+  const extension = python ? "py" : "cs";
   return <DiffEditor
-    height="100%" language="csharp" theme="vs-dark"
+    height="100%" language={python ? "python" : "csharp"} theme="vs-dark"
     original={comparison.original?.code ?? ""} modified={comparison.modified?.code ?? ""}
-    originalModelPath={`unknot-diff://${comparison.comparison_id}/${encodeURIComponent(methodId)}/baseline.cs`}
-    modifiedModelPath={`unknot-diff://${comparison.comparison_id}/${encodeURIComponent(methodId)}/saved.cs`}
+    originalModelPath={`unknot-diff://${comparison.comparison_id}/${encodeURIComponent(methodId)}/baseline.${extension}`}
+    modifiedModelPath={`unknot-diff://${comparison.comparison_id}/${encodeURIComponent(methodId)}/saved.${extension}`}
     keepCurrentOriginalModel keepCurrentModifiedModel
     onMount={editor => {
       instance.current = editor;

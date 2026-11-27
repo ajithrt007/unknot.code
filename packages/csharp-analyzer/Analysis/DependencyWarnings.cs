@@ -5,7 +5,7 @@ using System.Text.Json;
 using Project = Microsoft.Build.Evaluation.Project;
 using Microsoft.CodeAnalysis;
 
-namespace CodeGraph.CSharpAnalyzer.Analysis;
+namespace UnKnotCode.CSharpAnalyzer.Analysis;
 
 internal sealed record DependencyWarning(string code, string message, string file_path);
 

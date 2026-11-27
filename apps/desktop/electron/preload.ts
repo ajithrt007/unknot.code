@@ -10,8 +10,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.removeListener(channel, wrapped as never);
     };
   },
-  pickPath: () => ipcRenderer.invoke("codegraph:pick-path"),
+  pickPath: () => ipcRenderer.invoke("unknotcode:pick-path"),
   openExternal: (url: string) =>
-    ipcRenderer.invoke("codegraph:open-external", { url }),
-  appVersion: () => ipcRenderer.invoke("codegraph:app-version"),
+    ipcRenderer.invoke("unknotcode:open-external", { url }),
+  appVersion: () => ipcRenderer.invoke("unknotcode:app-version"),
 });

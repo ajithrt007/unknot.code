@@ -16,12 +16,6 @@ export function currentRid(): string {
 export function exeName(): string { return `CSharpAnalyzer${os.platform() === "win32" ? ".exe" : ""}`; }
 function isFile(file: string): boolean { try { return fs.statSync(file).isFile(); } catch { return false; } }
 export function locateHelper(resourceDirs: string[], framework: string): string {
-  // Keep the former override working for existing development setups.
-  const override = process.env.CODEGRAPH_CSHARP_ANALYZER ?? process.env.CODEGRAPH_ROSLYN_BRIDGE;
-  if (override) {
-    if (!isFile(override)) throw new Error(`CODEGRAPH_CSHARP_ANALYZER is not a file: ${override}`);
-    return override;
-  }
   const candidates = [...new Set(resourceDirs)].map(dir => path.join(dir, "csharp-analyzer", framework, exeName()));
   candidates.push(path.resolve(__dirname, "../../../packages/csharp-analyzer/bin/Release", framework, currentRid(), "publish", exeName()));
   const helper = candidates.find(isFile);
@@ -29,15 +23,41 @@ export function locateHelper(resourceDirs: string[], framework: string): string 
   return helper;
 }
 
-async function installedSdk(): Promise<{ command: string; framework: string; root: string }> {
-  const commands = [process.env.CODEGRAPH_DOTNET, "dotnet", "/usr/local/share/dotnet/dotnet", "/usr/share/dotnet/dotnet"].filter(Boolean) as string[];
+export function frameworkForSdk(major: number): string | null {
+  if (major >= 8 && major <= 9) return "net8.0";
+  if (major === 10) return "net10.0";
+  if (major === 11) return "net11.0";
+  return null;
+}
+
+export function selectNet11Runtime(output: string): string | undefined {
+  const versions = output.split(/\r?\n/).map(line => /^Microsoft\.NETCore\.App (11\.\d+\.\d+[^ ]*) \[/.exec(line)?.[1]).filter((version): version is string => !!version);
+  const releases = versions.filter(version => !version.includes("-"));
+  return releases[releases.length - 1] ?? versions[versions.length - 1];
+}
+
+async function installedSdk(): Promise<{ command: string; framework: string; root: string; version: string; runtimeVersion?: string }> {
+  const commands = ["dotnet", "/usr/local/share/dotnet/dotnet", "/usr/share/dotnet/dotnet"].filter(Boolean) as string[];
   for (const command of commands) {
     try {
       const { stdout } = await execute(command, ["--list-sdks"], { timeout: 15000, windowsHide: true });
       const sdks = stdout.split(/\r?\n/).map(line => /^(\d+)\.(\d+)\.(\d+)[^ ]* \[(.+)\]$/.exec(line)).filter(Boolean) as RegExpExecArray[];
       sdks.sort((a, b) => Number(b[1]) - Number(a[1]) || Number(b[2]) - Number(a[2]) || Number(b[3]) - Number(a[3]));
-      if (sdks[0] && Number(sdks[0][1]) >= 8) return { command, framework: Number(sdks[0][1]) >= 10 ? "net10.0" : "net8.0", root: path.dirname(sdks[0][4]) };
-    } catch { /* Try the standard installation locations for GUI launches. */ }
+      if (sdks[0] && Number(sdks[0][1]) >= 8) {
+        const framework = frameworkForSdk(Number(sdks[0][1]));
+        if (!framework) throw new Error(`.NET SDK ${sdks[0][1]} is not yet supported by this version of UnKnot Code. Update the app, or configure PATH to use a .NET installation with SDK 8–11.`);
+        let runtimeVersion: string | undefined;
+        if (framework === "net11.0") {
+          const runtimes = await execute(command, ["--list-runtimes"], { timeout: 15000, windowsHide: true });
+          runtimeVersion = selectNet11Runtime(runtimes.stdout);
+          if (!runtimeVersion) throw new Error("The .NET 11 SDK was found, but its matching .NET 11 runtime was not found. Check the installation and architecture.");
+        }
+        return { command, framework, root: path.dirname(sdks[0][4]), version: sdks[0][0].split(" ")[0], runtimeVersion };
+      }
+    } catch (error) {
+      if (error instanceof Error && (error.message.includes("is not yet supported") || error.message.includes("matching .NET 11 runtime"))) throw error;
+      /* Try the standard installation locations for GUI launches. */
+    }
   }
   throw new Error("Install the .NET SDK (8 or newer), not just the runtime. Then reopen the project. Check global.json if it requires a specific SDK.");
 }
@@ -47,7 +67,7 @@ export class RoslynWorker {
   private starting: Promise<void> | null = null;
   private active: { request: IndexRequest; event: (event: IndexEvent) => Promise<void>; resolve: () => void; reject: (error: Error) => void } | null = null;
   private stopping = false;
-  constructor(private resourceDirs: string[]) {}
+  constructor(private resourceDirs: string[], private findHelper = locateHelper) {}
   private async start(): Promise<void> {
     if (this.child) return;
     if (this.starting) return this.starting;
@@ -56,11 +76,15 @@ export class RoslynWorker {
   }
   private async launch(): Promise<void> {
     const sdk = await installedSdk();
-    const helper = locateHelper(this.resourceDirs, sdk.framework);
+    const helper = this.findHelper(this.resourceDirs, sdk.framework);
     // Development protocol fixtures can be Node scripts on every platform.
     const nodeScript = /\.cjs$/i.test(helper);
-    const child = spawn(nodeScript ? process.execPath : helper, nodeScript ? [helper] : [], { windowsHide: true, env: { ...process.env,
-      ...(nodeScript ? { ELECTRON_RUN_AS_NODE: "1" } : {}), DOTNET_ROOT: sdk.root,
+    // --fx-version lets a net11 worker built with the released SDK run on an
+    // installed 11.0 preview runtime, which precedes 11.0.0 in version order.
+    const command = nodeScript ? process.execPath : sdk.runtimeVersion ? sdk.command : helper;
+    const args = nodeScript ? [helper] : sdk.runtimeVersion ? ["exec", "--fx-version", sdk.runtimeVersion, path.join(path.dirname(helper), "CSharpAnalyzer.dll")] : [];
+    const child = spawn(command, args, { windowsHide: true, env: { ...process.env,
+      ...(nodeScript ? { ELECTRON_RUN_AS_NODE: "1" } : {}), DOTNET_ROOT: sdk.root, DOTNET_ROLL_FORWARD_TO_PRERELEASE: "1",
       PATH: `${sdk.root}${path.delimiter}${process.env.PATH ?? ""}` } });
     let stderr = "";
     child.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-8000); });
@@ -89,7 +113,7 @@ export class RoslynWorker {
             const event = JSON.parse(line) as IndexEvent;
             if (event.version !== 1) throw new Error("Unsupported analyzer protocol");
             if (!ready) {
-              if (event.type === "error") throw new Error(event.message);
+              if (event.type === "error") throw new Error(`${event.message} Detected SDK: ${sdk.version}; analyzer: ${sdk.framework}; .NET root: ${sdk.root}.`);
               if (event.type !== "ready") throw new Error("Analyzer did not send ready");
               ready = true; this.child = child; clearTimeout(timeout); resolve(); continue;
             }

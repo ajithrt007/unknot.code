@@ -8,6 +8,19 @@ const os = require("node:os");
 const { worker, indexed } = require("../helpers/roslynWorker.cjs");
 const repo = path.resolve(__dirname, "../../../..");
 
+test("net11 worker indexes a net11 project", { timeout: 90000 }, async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "unknot-net11-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const project = path.join(root, "Fixture.csproj");
+  await fs.writeFile(project, '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework><NuGetAudit>false</NuGetAudit></PropertyGroup></Project>');
+  await fs.writeFile(path.join(root, "NuGet.Config"), '<configuration><packageSources><clear /></packageSources></configuration>');
+  await fs.writeFile(path.join(root, "Code.cs"), 'public class Example { public void First() { Second(); } public void Second() {} }');
+  const client = await worker(t, "net11.0");
+  const graph = indexed(await client.index(project));
+  assert.equal(graph.nodes.length, 2);
+  assert.equal(graph.edges.length, 1);
+});
+
 test("UTF-8 protocol preserves Unicode project paths and identifiers", { timeout: 180000 }, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "unknot-unicode-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
