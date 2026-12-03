@@ -164,6 +164,9 @@ explorer and search results, including on inactive tabs.
 The analyzer is resolved from the Electron-supplied resource directory at
 `csharp-analyzer/<net8.0|net10.0|net11.0>/`, then the development RID publish directory.
 The SDK is discovered through `PATH` and common GUI-install locations.
+Local development with SDK 10 builds the net8 and net10 workers; install SDK 11
+and rerun the local script to include the net11 worker. Packaging requires SDK 11
+and builds all three workers.
 
 Python projects use Python 3.10 or newer without installing project dependencies. The analyzer prefers `.venv` or `venv` in the opened project, then searches for a system interpreter and installed uv-managed Python versions. Set `UNKNOT_CODE_PYTHON` to an executable path to override discovery. Open a Python file or project folder; mixed C# and Python folders are indexed together. Python analysis is static, so dynamic or ambiguous calls are omitted and some execution constructs are reported as unsupported.
 
@@ -174,9 +177,9 @@ can run repository-controlled build logic. This is not a sandboxed code viewer.
 
 ```sh
 # Repository root: build variants separately (also works without MSBuild node reuse).
-dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj -f net8.0 --disable-build-servers
-dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj -f net10.0 --disable-build-servers
-dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj -f net11.0 --disable-build-servers
+dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj -p:TargetFrameworks=net8.0 --disable-build-servers
+dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj -p:TargetFrameworks=net10.0 --disable-build-servers
+dotnet build packages/csharp-analyzer/CSharpAnalyzer.csproj -p:TargetFrameworks=net11.0 --disable-build-servers # requires SDK 11
 # apps/desktop:
 bun run test
 bun run db:check

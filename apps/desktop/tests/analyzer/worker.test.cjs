@@ -230,6 +230,19 @@ test("restore failure is bounded and publishes no partial graph", { timeout: 900
   assert.ok(!events.some(e => e.type === "index_started" || e.type.endsWith("_batch")));
   assert.equal(indexed(await client.index(path.join(repo, "examples/OrderSystem"))).nodes.length, 9);
 });
+test("restore failure includes the SDK diagnostic for an unsupported target", { timeout: 90000 }, async t => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-first-framework-"));
+  t.after(() => fs.rm(temp, { recursive: true, force: true }));
+  await fs.writeFile(path.join(temp, "NuGet.Config"), '<configuration><packageSources><clear /></packageSources></configuration>');
+  await fs.writeFile(path.join(temp, "Test.csproj"), '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net10.0;net99.0</TargetFrameworks></PropertyGroup></Project>');
+  await fs.writeFile(path.join(temp, "Test.cs"), 'public class Test { public int A() => B(); public int B() => 1; }');
+  const client = await worker(t);
+  const events = await client.index(temp);
+  assert.equal(events.at(-1).code, "index_failed");
+  assert.match(events.at(-1).message, /NETSDK1045/);
+  assert.match(events.at(-1).message, /net99\.0/);
+  assert.ok(!events.some(event => event.type === "index_started" || event.type.endsWith("_batch")));
+});
 test("net8 worker runs framework-dependent on an installed SDK", { timeout: 90000 }, async t => {
   const client = await worker(t, "net8.0");
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "unknotcode-net8-"));

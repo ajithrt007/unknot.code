@@ -90,6 +90,28 @@ test("audit warning classification preserves resolved graphs and fails closed on
       try { await fs.writeFile(dll, "invalid managed assembly"); f.failure(await f.client.index(f.project), /Metadata reference|metadata|PE image|Assembly/i); }
       finally { await fs.writeFile(dll, original); }
     });
+    await t.test("native PE files in a package compile group do not block indexing", async () => {
+      await f.reset();
+      const asset = "lib/net8.0/native.dll";
+      const dll = path.join(f.packages, "audit.localdependency/1.0.0", asset);
+      // Minimal native PE32 image with no CLR metadata directory.
+      const pe = Buffer.alloc(512);
+      pe.write("MZ", 0); pe.writeUInt32LE(128, 60); pe.write("PE\0\0", 128);
+      pe.writeUInt16LE(0x14c, 132); pe.writeUInt16LE(224, 148);
+      pe.writeUInt16LE(0x2102, 150); pe.writeUInt16LE(0x10b, 152);
+      pe.writeUInt32LE(16, 244);
+      await fs.writeFile(dll, pe);
+      const assets = JSON.parse(await fs.readFile(f.assets, "utf8"));
+      const target = assets.targets[framework];
+      target["Audit.LocalDependency/1.0.0"].compile[asset] = {};
+      await fs.writeFile(f.assets, JSON.stringify(assets));
+      try { f.success(await f.client.index(f.project)); }
+      finally {
+        delete target["Audit.LocalDependency/1.0.0"].compile[asset];
+        await fs.writeFile(f.assets, JSON.stringify(assets));
+        await fs.rm(dll, { force: true });
+      }
+    });
     await t.test("missing compilation asset does not produce a partial semantic graph", async () => {
       await f.reset();
       const dll = path.join(f.packages, "audit.localdependency/1.0.0/lib/net8.0/Audit.LocalDependency.dll");

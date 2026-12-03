@@ -192,8 +192,10 @@ internal static class WorkspaceLoader
                         try
                         {
                             using var image = new PEReader(File.OpenRead(assetFile), PEStreamOptions.PrefetchMetadata);
-                            if (!image.HasMetadata) throw new BadImageFormatException("Missing managed metadata.");
-                            _ = image.GetMetadataReader();
+                            // NuGet compile groups can contain native PE files alongside
+                            // managed assemblies (for example MySQL's comerr64.dll).
+                            // MSBuild filters these out when resolving references.
+                            if (image.HasMetadata) _ = image.GetMetadataReader();
                         }
                         catch (BadImageFormatException ex)
                         {
@@ -271,12 +273,25 @@ internal static class WorkspaceLoader
         start.ArgumentList.Add("restore"); start.ArgumentList.Add(input); start.ArgumentList.Add("--verbosity"); start.ArgumentList.Add("minimal");
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start dotnet restore. Install a .NET SDK.");
         using var registration = token.Register(() => { try { process.Kill(entireProcessTree: true); } catch { } });
+        var recentLines = new Queue<string>();
         async Task Drain(StreamReader reader)
         {
             while (await reader.ReadLineAsync(token) is { } line)
+            {
+                lock (recentLines)
+                {
+                    recentLines.Enqueue(line.Length > 2000 ? line[..2000] : line);
+                    if (recentLines.Count > 12) recentLines.Dequeue();
+                }
                 await output.Send(ResponseType.Progress, requestId: request.request_id, projectId: request.project_id, stage: "restore", detail: line);
+            }
         }
         await Task.WhenAll(Drain(process.StandardOutput), Drain(process.StandardError), process.WaitForExitAsync(token));
-        if (process.ExitCode != 0) throw new InvalidOperationException($"dotnet restore failed for {input}. Check SDK/global.json, package feeds, and network access.");
+        if (process.ExitCode != 0)
+        {
+            var detail = string.Join("\n", recentLines);
+            throw new InvalidOperationException($"dotnet restore failed for {input} (exit code {process.ExitCode})." +
+                (detail.Length > 0 ? "\n" + detail : " Check SDK/global.json, package feeds, and network access."));
+        }
     }
 }

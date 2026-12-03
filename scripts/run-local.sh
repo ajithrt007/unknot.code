@@ -25,7 +25,7 @@
 # Steps:
 #   1. Detect the .NET RID for this machine (override with --rid).
 #   2. Build and publish framework-dependent CSharpAnalyzer workers on every run
-#      (needs .NET 10 SDK) and stage them into
+#      (needs .NET 10 SDK for development; packaging needs .NET 11) and stage them into
 #      `apps/desktop/resources/` so dev + packaged app embed it.
 #   3. `bun install` in apps/desktop (skipped when node_modules exists).
 #   4. Launch dev (`bun run electron:dev`) or package (`bun run dist`).
@@ -195,10 +195,11 @@ bridge_name="CSharpAnalyzer"
 if [[ "$RID" == win-* ]]; then bridge_name="CSharpAnalyzer.exe"; fi
 bundle_exe="$repo_root/packages/csharp-analyzer/bin/Release/net10.0/$RID/publish/$bridge_name"
 bundle_exe8="$repo_root/packages/csharp-analyzer/bin/Release/net8.0/$RID/publish/$bridge_name"
-bundle_exe11="$repo_root/packages/csharp-analyzer/bin/Release/net11.0/$RID/publish/$bridge_name"
-run_step "Build and publish CSharpAnalyzer net8.0 + net10.0 + net11.0 ($RID)" \
-  "$repo_root/scripts/build-csharp-analyzer.sh" "$RID"
-if [[ ! -x "$bundle_exe" || ! -x "$bundle_exe8" || ! -x "$bundle_exe11" ]]; then
+analyzer_options=()
+if [[ "$BUILD_MODE" -eq 0 ]]; then analyzer_options=(--available-only); fi
+run_step "Build and publish CSharpAnalyzer workers ($RID)" \
+  "$repo_root/scripts/build-csharp-analyzer.sh" "$RID" "${analyzer_options[@]}"
+if [[ ! -x "$bundle_exe" || ! -x "$bundle_exe8" ]]; then
   log ERROR "A CSharpAnalyzer worker is missing after publish for $RID" >&2
   exit 1
 fi
@@ -206,7 +207,7 @@ fi
 # 1b. Stage the bundle into the Electron app so dev + packaged builds embed
 #     it via `extraResources` (the installed app then needs no manual setup).
 run_step "Stage CSharpAnalyzer into Electron resources" \
-  "$repo_root/scripts/collect-csharp-analyzer.sh" "$RID"
+  "$repo_root/scripts/collect-csharp-analyzer.sh" "$RID" "${analyzer_options[@]}"
 
 # 2. Frontend dependencies (Bun).
 if [[ "$SKIP_INSTALL" -eq 1 ]]; then
