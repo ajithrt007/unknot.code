@@ -7,7 +7,7 @@ const speedPerPixel = 3; // Pixels per second for each pixel away from the ancho
 const restDelay = 100; // Allow for the interval between mouse events.
 
 /** Control arms an anchor; displacement controls pan velocity, not pan distance. */
-export function useControlPan(instance: ReactFlowInstance | null) {
+export function useControlPan(instance: ReactFlowInstance | null, onPan?: () => void) {
   const pointer = useRef<Point | null>(null);
   const anchor = useRef<Point | null>(null);
   const destination = useRef<Viewport | null>(null);
@@ -85,6 +85,7 @@ export function useControlPan(instance: ReactFlowInstance | null) {
       }
       lastMotion.current = performance.now();
       if (instance && frame.current === null) {
+        onPan?.();
         lastFrame.current = lastMotion.current;
         frame.current = window.requestAnimationFrame(animate);
       }

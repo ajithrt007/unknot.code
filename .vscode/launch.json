@@ -9,6 +9,14 @@
   ],
   "configurations": [
     {
+      "name": "UnKnot Code Extension",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": ["--extensionDevelopmentPath=${workspaceFolder}/apps/vscode"],
+      "outFiles": ["${workspaceFolder}/apps/vscode/dist/**/*.cjs"],
+      "preLaunchTask": "build-vscode-extension"
+    },
+    {
       "name": "Main",
       "type": "node",
       "request": "launch",

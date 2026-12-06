@@ -1,0 +1,99 @@
+name: VS Code extension
+
+on:
+  pull_request:
+    paths:
+      - "apps/vscode/**"
+      - "apps/desktop/src/graph/**"
+      - "apps/desktop/build/icon.png"
+      - ".github/workflows/vscode.yml"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to Marketplace
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: apps/vscode
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            vscode: stable
+          - os: ubuntu-24.04
+            vscode: "1.110.0"
+          - os: macos-15
+            vscode: stable
+          - os: windows-2022
+            vscode: stable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - run: bun install --frozen-lockfile
+      - name: Test in VS Code
+        shell: bash
+        env:
+          VSCODE_TEST_VERSION: ${{ matrix.vscode }}
+        run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            xvfb-run -a bun run test
+          else
+            bun run test
+          fi
+      - name: Check VSIX packaging
+        if: runner.os == 'Linux' && matrix.vscode == 'stable'
+        run: bun run package
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux' && matrix.vscode == 'stable'
+        with:
+          name: unknot-code-vscode-preview
+          path: apps/vscode/*.vsix
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: vscode-marketplace
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - run: bun install --frozen-lockfile
+      - name: Package the release
+        run: bun run package
+        env:
+          UNKNOT_POSTHOG_TOKEN: ${{ vars.UNKNOT_POSTHOG_TOKEN }}
+          UNKNOT_POSTHOG_HOST: ${{ vars.UNKNOT_POSTHOG_HOST }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unknot-code-vscode-release
+          path: apps/vscode/*.vsix
+          if-no-files-found: error
+      - name: Publish the release
+        shell: bash
+        run: ./node_modules/.bin/vsce publish --oidc --packagePath *.vsix

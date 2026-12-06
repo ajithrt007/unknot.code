@@ -1,0 +1,77 @@
+.graph-view {
+    width: 100%;
+    height: 100%;
+}
+
+.graph-view .react-flow__pane,
+.execution-canvas .react-flow__pane {
+    cursor: grab;
+}
+
+.method-node {
+    background: var(--graph-node-background);
+    border: 1px solid var(--graph-node-border);
+    color: var(--graph-text);
+    padding: 8px 12px;
+    border-radius: 4px;
+    font-size: 12px;
+    opacity: .82;
+    transition: opacity 120ms ease, border-color 120ms ease, transform 120ms ease, box-shadow 120ms ease;
+}
+
+.method-node__type {
+    color: var(--graph-muted);
+    font-size: 10px;
+    margin-bottom: 2px;
+}
+
+.method-node__name {
+    font-weight: 600;
+}
+
+.method-node__handle {
+    width: 6px !important;
+    height: 6px !important;
+    background: var(--graph-handle);
+    border: none;
+}
+
+.method-node--selected {
+    opacity: 1;
+    border-color: var(--graph-focus);
+    box-shadow: 0 0 0 1px var(--graph-focus);
+
+}
+
+.method-node--caller {
+    opacity: 1;
+    border-color: var(--graph-caller);
+}
+
+.method-node--callee {
+    opacity: 1;
+    border-color: var(--graph-callee);
+}
+
+.react-flow__edge .react-flow__edge-path {
+    stroke: var(--graph-edge);
+    stroke-width: 1.5;
+    opacity: .65;
+}
+
+.react-flow__edge .react-flow__edge-text {
+    fill: var(--graph-handle);
+    font-size: 10px;
+}
+
+.graph-view .react-flow__pane:active, .execution-canvas .react-flow__pane:active { cursor: grabbing; }
+.marquee { display: block; overflow: hidden; white-space: nowrap; min-width: 0; }
+.marquee__track { display: flex; width: max-content; }
+.marquee__copy { margin-left: 32px; }
+/* Removing the animation resets inactive labels to the beginning. */
+@media (prefers-reduced-motion: no-preference) {
+    .method-node:hover .marquee--overflow .marquee__track,
+    .react-flow__node:focus-within .marquee--overflow .marquee__track,
+    .method-node--selected .marquee--overflow .marquee__track { animation: graph-marquee var(--marquee-duration) linear infinite; }
+}
+@keyframes graph-marquee { to { transform: translateX(var(--marquee-distance)); } }

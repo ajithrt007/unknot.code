@@ -192,7 +192,7 @@ function median(values: { value: number; weight: number }[], fallback: number): 
 }
 
 export function computeLayeredLayout(
-  graph: MethodGraph,
+  graph: { methods: Record<string, unknown>; edges: readonly { source: string; target: string; kind: string }[] },
   sizeOf: (id: string) => NodeSize,
   previous: Map<string, Point> = new Map(),
 ): GraphLayout {
