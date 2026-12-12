@@ -2,6 +2,15 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "build-vscode-extension",
+      "type": "shell",
+      "command": "bun run build:debug",
+      "options": {
+        "cwd": "${workspaceFolder}/apps/vscode"
+      },
+      "problemMatcher": "$tsc"
+    },
+    {
       "label": "prepare-roslyn",
       "type": "process",
       "command": "node",

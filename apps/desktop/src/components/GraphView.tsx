@@ -48,6 +48,7 @@ interface GraphViewProps {
   focusRequest: { id: string; nonce: number } | null;
   onToggleEditor?: () => void;
   rightInset?: number;
+  onPan?: () => void;
 }
 
 export function GraphView({
@@ -59,6 +60,7 @@ export function GraphView({
   focusRequest,
   onToggleEditor,
   rightInset = 0,
+  onPan,
 }: GraphViewProps) {
   // The backend returns roots or the complete requested focus slice.
   const visibleGraph = graph;
@@ -100,7 +102,7 @@ export function GraphView({
 
   const [instance, setInstance] = useState<ReactFlowInstance | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const controlPan = useControlPan(instance);
+  const controlPan = useControlPan(instance, onPan);
   const fitGraph = useCallback(() => {
     const container = containerRef.current;
     if (!instance || !container || baseNodes.length === 0) return;

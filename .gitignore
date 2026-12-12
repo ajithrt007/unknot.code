@@ -7,6 +7,8 @@ release/
 /apps/desktop/vite.config.d.ts
 *.log
 .DS_Store
+/apps/vscode/*.vsix
+/apps/vscode/.vscode-test/
 
 # Local environment files
 .env

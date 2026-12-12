@@ -3,6 +3,9 @@
 An Electron desktop app for exploring C# method calls. React/React Flow renders
 the graph, Roslyn analyzes symbols, and SQLite stores the indexed graph locally.
 
+The [VS Code extension](apps/vscode/README.md) shows call graphs beside the native
+editor. Its guide covers development, local VSIX installation, and publishing.
+
 ## Requirements and development
 
 - Bun and Node.js 22.13 or newer for desktop dependencies and builds.

@@ -1,0 +1,9 @@
+**
+!dist/extension.cjs
+!dist/graph.js
+!dist/graph.css
+!dist/icon.png
+!package.json
+!README.md
+!CHANGELOG.md
+!LICENSE*
